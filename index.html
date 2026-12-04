@@ -135,6 +135,13 @@
 <main>
   <!-- HOME -->
   <section id="view-home">
+    <div class="card" style="border-color:var(--pri)">
+      <div class="row" style="justify-content:space-between">
+        <b>⚡ 一键载入题库</b>
+        <button class="btn" id="loadOnlineBtn">载入 C语言题库</button>
+      </div>
+      <div class="small muted" style="margin-top:6px" id="loadOnlineStatus">在线拉取加密题库并自动解密导入（手机/电脑都可用，免下载文件）。</div>
+    </div>
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <b>导入题库</b>
@@ -436,6 +443,7 @@ async function tryUnlock(){
   sessionStorage.setItem('shuati_unlocked','1');
   $('#lockScreen').classList.add('hidden');
   err.textContent='';
+  autoLoadOnUnlock();
 }
 $('#lockBtn').onclick=tryUnlock;
 $('#lockPwd').onkeydown=e=>{if(e.key==='Enter')tryUnlock()};
@@ -875,6 +883,42 @@ B. 错*
 解析：sizeof 是运算符不是函数。`;
   importText('C语言示例题库',demo,'txt');
 };
+
+/* ---------- 一键载入内置题库（在线拉取 .enc 并解密导入） ---------- */
+const BUILTIN_BANK_URL='C题库.enc'; // 与 index.html 同目录托管的加密题库
+const BUILTIN_BANK_PWD='1025';       // 题库加密密码（与锁屏默认密码一致）
+const LOADED_FLAG_KEY='shuati_builtin_loaded';
+let loadingOnline=false;
+async function loadOnlineBank(){
+  if(loadingOnline)return;
+  const st=$('#loadOnlineStatus'),btn=$('#loadOnlineBtn');
+  loadingOnline=true;btn.disabled=true;st.textContent='正在拉取并解密题库…';
+  try{
+    const resp=await fetch(BUILTIN_BANK_URL,{cache:'no-store'});
+    if(!resp.ok)throw new Error('下载失败 HTTP '+resp.status);
+    const b64=(await resp.text()).trim();
+    if(!b64)throw new Error('题库文件为空');
+    const plain=await decryptEnc(b64,BUILTIN_BANK_PWD);
+    if(!plain.trim())throw new Error('解密结果为空');
+    importText('C语言题库',plain,'txt',false);
+    localStorage.setItem(LOADED_FLAG_KEY,Date.now());
+    st.textContent='已载入「C语言题库」，可在下方题库列表练习。再次点击可重新拉取（自动去重）。';
+  }catch(err){
+    st.textContent='载入失败：'+(err&&err.message||err)+'。可改用下方「上传文件」手动导入 C题库.enc。';
+    toast('载入题库失败');
+  }finally{
+    loadingOnline=false;btn.disabled=false;
+  }
+}
+$('#loadOnlineBtn').onclick=loadOnlineBank;
+// 解锁后：若题库为空且首次使用，自动拉取内置题库，免去手动操作
+function autoLoadOnUnlock(){
+  try{
+    if(DB.banks.length>0)return;
+    if(localStorage.getItem(LOADED_FLAG_KEY))return; // 已尝试过（哪怕失败）不再自动弹
+    setTimeout(loadOnlineBank,400);
+  }catch(e){}
+}
 
 /* ---------- banks render ---------- */
 function renderBanks(){
