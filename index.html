@@ -339,7 +339,10 @@ async function deriveKey(pwd,salt){
 async function decryptEnc(base64,pwd){
   const buf=new Uint8Array([...atob(base64)].map(c=>c.charCodeAt(0)));
   if(buf[0]!==1)throw new Error('bad-format');
-  const salt=buf.slice(1,17), iv=buf.slice(17,29), tag=buf.slice(29,45), data=buf.slice(45);
+  const salt=buf.slice(1,17), iv=buf.slice(17,29), tag=buf.slice(29,45), ct=buf.slice(45);
+  // 存储格式 [1][salt16][iv12][tag16][ciphertext]；Web Crypto 要求 tag 附加在密文末尾
+  const data=new Uint8Array(ct.length+tag.length);
+  data.set(ct,0);data.set(tag,ct.length);
   const key=await deriveKey(pwd,salt);
   const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:iv,tagLength:128},key,data);
   return new TextDecoder().decode(pt);
