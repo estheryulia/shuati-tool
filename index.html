@@ -320,6 +320,10 @@ D. string
 <div class="toast" id="toast"></div>
 
 <script>
+/* ---------- dom utils（须最先声明，供下方所有代码使用） ---------- */
+const $=s=>document.querySelector(s);
+const $$=s=>[...document.querySelectorAll(s)];
+
 /* ---------- storage ---------- */
 const KEY='shuati_v1';
 const PROGRESS_KEY='shuati_progress';
@@ -455,8 +459,6 @@ window.removeLockPassword=function(){localStorage.removeItem(ENC_META_KEY);sessi
 window.sha256=sha256;
 
 /* ---------- utils ---------- */
-const $=s=>document.querySelector(s);
-const $$=s=>[...document.querySelectorAll(s)];
 const uid=()=>Math.random().toString(36).slice(2,9);
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),1800)}
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
