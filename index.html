@@ -138,7 +138,11 @@
     <div class="card" style="border-color:var(--pri)">
       <div class="row" style="justify-content:space-between">
         <b>⚡ 一键载入题库</b>
+        <button class="btn sm" id="loadAllBtn">载入全部</button>
+      </div>
+      <div class="row" style="margin-top:8px">
         <button class="btn" id="loadOnlineBtn">载入 C语言题库</button>
+        <button class="btn" id="loadJunliBtn">载入 军事理论题库</button>
       </div>
       <div class="small muted" style="margin-top:6px" id="loadOnlineStatus">在线拉取加密题库并自动解密导入（手机/电脑都可用，免下载文件）。</div>
     </div>
@@ -511,10 +515,10 @@ function parseTXT(text){
       cur.explanation=expBuf.join(' ').trim();
       const hasOpts=cur.options&&cur.options.length>0;
       if(hasOpts){
-        // 选择题/判断题：答案转字母（A-D，含对/错）；无答案行时用 * 标记
+        // 选择题/判断题：答案转字母（A-H，含对/错）；无答案行时用 * 标记
         const src=ansRaw.length?ansRaw.join(''):starMarks.join('');
-        cur.ans=src.toUpperCase().replace(/[,，]/g,'').replace(/对/g,'A').replace(/错/g,'B')
-          .split('').filter(x=>/^[A-D]$/.test(x));
+        cur.ans=src.toUpperCase().replace(/[,，；;]/g,'').replace(/对/g,'A').replace(/错/g,'B')
+          .split('').filter(x=>/^[A-H]$/.test(x));
         blocks.push(cur);
       }else if(ansRaw.length&&cur.stem){
         // 填空题：答案保留原文本
@@ -534,7 +538,7 @@ function parseTXT(text){
       const v=t.replace(/^答案\s*[:：]/,'').trim();
       if(v)ansRaw.push(v);
       continue}
-    const om=t.match(/^\s*([A-Da-d])[\.、\)]\s*(.*)$/);
+    const om=t.match(/^\s*([A-Ha-h])[\.、\)]\s*(.*)$/);
     if(om){
       if(!cur)cur={section,type:'single',stem:'',options:[]};
       const k=om[1].toUpperCase();let ot=om[2];
@@ -890,38 +894,45 @@ B. 错*
 };
 
 /* ---------- 一键载入内置题库（在线拉取 .enc 并解密导入） ---------- */
-const BUILTIN_BANK_URL='C题库.enc'; // 与 index.html 同目录托管的加密题库
 const BUILTIN_BANK_PWD='1025';       // 题库加密密码（与锁屏默认密码一致）
+const BUILTIN_BANKS=[
+  {url:'C题库.enc', name:'C语言题库'},
+  {url:'军事理论题库.enc', name:'军事理论题库'},
+];
 const LOADED_FLAG_KEY='shuati_builtin_loaded';
 let loadingOnline=false;
-async function loadOnlineBank(){
+async function loadOnlineBank(bank){
   if(loadingOnline)return;
-  const st=$('#loadOnlineStatus'),btn=$('#loadOnlineBtn');
-  loadingOnline=true;btn.disabled=true;st.textContent='正在拉取并解密题库…';
+  const st=$('#loadOnlineStatus');
+  loadingOnline=true;st.textContent='正在拉取并解密「'+bank.name+'」…';
   try{
-    const resp=await fetch(BUILTIN_BANK_URL,{cache:'no-store'});
+    const resp=await fetch(bank.url,{cache:'no-store'});
     if(!resp.ok)throw new Error('下载失败 HTTP '+resp.status);
     const b64=(await resp.text()).trim();
     if(!b64)throw new Error('题库文件为空');
     const plain=await decryptEnc(b64,BUILTIN_BANK_PWD);
     if(!plain.trim())throw new Error('解密结果为空');
-    importText('C语言题库',plain,'txt',false);
+    importText(bank.name,plain,'txt',false);
     localStorage.setItem(LOADED_FLAG_KEY,Date.now());
-    st.textContent='已载入「C语言题库」，可在下方题库列表练习。再次点击可重新拉取（自动去重）。';
+    st.textContent='已载入「'+bank.name+'」，可在下方题库列表练习。再次点击可重新拉取（自动去重）。';
   }catch(err){
-    st.textContent='载入失败：'+(err&&err.message||err)+'。可改用下方「上传文件」手动导入 C题库.enc。';
+    st.textContent='载入失败：'+(err&&err.message||err)+'。可改用下方「上传文件」手动导入。';
     toast('载入题库失败');
   }finally{
-    loadingOnline=false;btn.disabled=false;
+    loadingOnline=false;
   }
 }
-$('#loadOnlineBtn').onclick=loadOnlineBank;
-// 解锁后：若题库为空且首次使用，自动拉取内置题库，免去手动操作
+$('#loadOnlineBtn').onclick=()=>loadOnlineBank(BUILTIN_BANKS[0]);
+$('#loadJunliBtn').onclick=()=>loadOnlineBank(BUILTIN_BANKS[1]);
+$('#loadAllBtn').onclick=async()=>{
+  for(const b of BUILTIN_BANKS){await loadOnlineBank(b);}
+};
+// 解锁后：若题库为空且首次使用，自动拉取全部内置题库
 function autoLoadOnUnlock(){
   try{
     if(DB.banks.length>0)return;
     if(localStorage.getItem(LOADED_FLAG_KEY))return; // 已尝试过（哪怕失败）不再自动弹
-    setTimeout(loadOnlineBank,400);
+    setTimeout(async()=>{for(const b of BUILTIN_BANKS){await loadOnlineBank(b);}},400);
   }catch(e){}
 }
 
