@@ -267,9 +267,12 @@ D. string
       <b>设置</b>
       <label>智谱 GLM API Key（可选 · 免费额度可用）</label>
       <input type="password" id="apiKey" placeholder="留空则关闭 AI 解析，只用题库自带解析">
+      <label style="margin-top:12px">AI 代理地址（可选 · 解决手机端 CORS 跨域）</label>
+      <input type="text" id="aiProxy" placeholder="例如 https://你的worker.workers.dev/glm">
       <div class="small muted" style="margin-top:6px">
         用于“AI 深度解析”按钮（调用 <code>glm-4-flash</code>，智谱有免费额度）。
-        浏览器直连可能受 CORS 限制；若失败，解析仍会回退到题库里的“解析”字段。不填完全离线可用。
+        手机端浏览器直连智谱会被 CORS 拦截 → 填上面的「AI 代理地址」（Cloudflare Worker）即可绕过，无需填 API Key。
+        不填代理且不填 Key 时，解析回退到题库里的“解析”字段。不填完全离线可用。
       </div>
       <div class="row" style="margin-top:12px">
         <button class="btn" id="saveSettings">保存设置</button>
@@ -331,7 +334,7 @@ const $$=s=>[...document.querySelectorAll(s)];
 /* ---------- storage ---------- */
 const KEY='shuati_v1';
 const PROGRESS_KEY='shuati_progress';
-let DB={banks:[],settings:{apiKey:'',dark:false}};
+let DB={banks:[],settings:{apiKey:'',aiProxy:'',dark:false}};
 let fileHandle=null; // OPFS file handle
 
 /* ---------- 加密题库解锁（AES-GCM） ---------- */
@@ -366,7 +369,7 @@ async function encryptEnc(plain,pwd){
   return btoa(String.fromCharCode(...out));
 }
 
-function loadLocal(){try{return JSON.parse(localStorage.getItem(KEY))||{banks:[],settings:{apiKey:'',dark:false}}}catch(e){return {banks:[],settings:{apiKey:'',dark:false}}}}
+function loadLocal(){try{return JSON.parse(localStorage.getItem(KEY))||{banks:[],settings:{apiKey:'',aiProxy:'',dark:false}}}catch(e){return {banks:[],settings:{apiKey:'',aiProxy:'',dark:false}}}}
 function saveLocal(){localStorage.setItem(KEY,JSON.stringify(DB))}
 
 async function loadFile(){
@@ -375,7 +378,7 @@ async function loadFile(){
     const file=await fileHandle.getFile();
     const text=await file.text();
     const d=JSON.parse(text);
-    if(d&&Array.isArray(d.banks)){DB=d;if(!DB.settings)DB.settings={apiKey:'',dark:false};return true}
+    if(d&&Array.isArray(d.banks)){DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};return true}
   }catch(e){}
   return false;
 }
@@ -1347,8 +1350,9 @@ $('#reviewStart').onclick=()=>{
 /* ---------- AI explain (zhipu glm-4-flash) ---------- */
 async function aiExplain(q){
   const key=DB.settings.apiKey;
+  const proxy=(DB.settings.aiProxy||'').trim();
   const fb=($('#fb')||document.createElement('div'));
-  if(!key){
+  if(!key && !proxy){
     if(q.type==='fill'){
       // 填空题未配 Key：直接展示参考答案
       const blankCount=(q.stem.match(/_{3,}/g)||[]).length;
@@ -1357,7 +1361,7 @@ async function aiExplain(q){
       fb.className='feedback ok';
       fb.innerHTML=`<div>📖 参考答案：<br>${html}</div>${q.explanation?'<div style="margin-top:6px">📖 '+esc(q.explanation)+'</div>':''}`;
     }else{
-      toast('未配置 AI Key，去「设置」填入智谱 API Key 即可用 AI 解析');
+      toast('未配置 AI 代理或 Key，去「设置」填入即可用 AI 解析');
       if(q.explanation)$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`;
     }
     return;
@@ -1367,12 +1371,23 @@ async function aiExplain(q){
     const typeName=q.type==='judge'?'判断题':q.type==='fill'?'填空题':'选择题';
     const optTxt=q.type==='fill'?'（无选项，答案：'+q.ans.join(' / ')+'）':('。选项：'+q.options.map(o=>o.k+'.'+o.t).join('；'));
     const prompt=`你是一位严谨的${typeName}讲解老师。题目：${q.stem}${optTxt}。正确答案：${q.ans.join('、')}。请用简洁中文讲清楚为什么是它、易错点是什么（120字内）。`;
-    const res=await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions',{
-      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
-      body:JSON.stringify({model:'glm-4-flash',messages:[{role:'user',content:prompt}],temperature:0.6})});
-    const j=await res.json();const txt=j.choices?.[0]?.message?.content||'（无返回）';
+    let txt='';
+    if(proxy){
+      // 走代理（推荐，绕过 CORS，Key 藏在 Worker 端）
+      const res=await fetch(proxy,{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({prompt})});
+      const j=await res.json();
+      txt=(j&&j.content)||'（无返回）';
+    }else{
+      // 直连智谱（仅桌面端可能可用，手机端会被 CORS 拦截）
+      const res=await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
+        body:JSON.stringify({model:'glm-4-flash',messages:[{role:'user',content:prompt}],temperature:0.6})});
+      const j=await res.json();txt=j.choices?.[0]?.message?.content||'（无返回）';
+    }
     $('#fb').innerHTML=`<div class="feedback ok">🤖 AI 解析：<br>${esc(txt)}</div>`;
-  }catch(e){toast('AI 解析失败（可能CORS限制），已回退');
+  }catch(e){toast('AI 解析失败（网络/CORS），已回退');
     if(q.explanation)$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`}
   finally{if(btn){btn.disabled=false;btn.textContent='AI 解析'}}
 }
@@ -1415,7 +1430,7 @@ function exportBackup(){
 function importBackup(file){
   const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);
     if(!d||!Array.isArray(d.banks))throw 0;
-    if(confirm('导入将覆盖当前所有题库与进度，确定？')){snapshot();DB=d;if(!DB.settings)DB.settings={apiKey:'',dark:false};save();
+    if(confirm('导入将覆盖当前所有题库与进度，确定？')){snapshot();DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};save();
       renderBanks();fillBankSelects();renderReviewBoxes();toast('已恢复备份')}
   }catch(e){toast('备份文件无效')}};r.readAsText(file);
 }
@@ -1457,7 +1472,7 @@ function restoreBackup(i){
   snapshot();
   try{
     const d=JSON.parse(list[i].data);
-    DB=d;if(!DB.settings)DB.settings={apiKey:'',dark:false};
+    DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};
     save();renderBanks();fillBankSelects();renderReviewBoxes();renderBackups();toast('已恢复备份');
   }catch(e){toast('备份损坏，无法恢复')}
 }
@@ -1653,8 +1668,9 @@ function renderStats(){
 
 /* ---------- settings ---------- */
 $('#apiKey').value=DB.settings.apiKey||'';
-$('#saveSettings').onclick=()=>{DB.settings.apiKey=$('#apiKey').value.trim();save();toast('已保存')};
-$('#resetBtn').onclick=()=>{if(confirm('清空所有题库与进度？不可恢复')){snapshot();localStorage.removeItem(KEY);fileHandle=null;DB={banks:[],settings:{apiKey:'',dark:false}};saveLocal();renderBanks();fillBankSelects();renderReviewBoxes();updateFileStatus();toast('已清空')}};
+$('#aiProxy').value=DB.settings.aiProxy||'';
+$('#saveSettings').onclick=()=>{DB.settings.apiKey=$('#apiKey').value.trim();DB.settings.aiProxy=$('#aiProxy').value.trim();save();toast('已保存')};
+$('#resetBtn').onclick=()=>{if(confirm('清空所有题库与进度？不可恢复')){snapshot();localStorage.removeItem(KEY);fileHandle=null;DB={banks:[],settings:{apiKey:'',aiProxy:'',dark:false}};saveLocal();renderBanks();fillBankSelects();renderReviewBoxes();updateFileStatus();toast('已清空')}};
 // 访问密码管理
 function refreshLockStatus(){
   const st=$('#lockStatus');if(!st)return;
