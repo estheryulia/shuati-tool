@@ -264,19 +264,32 @@ D. string
       <div class="small muted" style="margin-top:6px" id="lockStatus"></div>
     </div>
     <div class="card">
-      <b>设置</b>
-      <label>智谱 GLM API Key（可选 · 免费额度可用）</label>
-      <input type="password" id="apiKey" placeholder="留空则关闭 AI 解析，只用题库自带解析">
-      <label style="margin-top:12px">AI 代理地址（可选 · 解决手机端 CORS 跨域）</label>
-      <input type="text" id="aiProxy" placeholder="例如 https://你的worker.workers.dev/glm">
-      <div class="small muted" style="margin-top:6px">
-        用于“AI 深度解析”按钮（调用 <code>glm-4-flash</code>，智谱有免费额度）。
-        手机端浏览器直连智谱会被 CORS 拦截 → 填上面的「AI 代理地址」（Cloudflare Worker）即可绕过，无需填 API Key。
-        不填代理且不填 Key 时，解析回退到题库里的“解析”字段。不填完全离线可用。
+      <b>AI 助手设置</b>
+      <label>API Key（必填）</label>
+      <input type="password" id="apiKey" placeholder="填写 API Key，用于模型探测与 AI 解析">
+      <label style="margin-top:12px">API 地址（必填）</label>
+      <input type="text" id="apiBase" placeholder="https://api.deepseek.com/v1 或 Worker 地址">
+      <div class="small muted" style="margin-top:4px">
+        支持 OpenAI 兼容接口：可直连，也可填 Cloudflare Worker 地址（需兼容 /models 与 /chat/completions）。
+        手机端直连可能被 CORS 拦截，建议填 Worker 地址。
+      </div>
+      <label style="margin-top:12px">模型名称（必填，可手动输入或探测）</label>
+      <div class="row">
+        <input type="text" id="aiModel" list="modelList" placeholder="例如 glm-4-flash / deepseek-chat" style="flex:1">
+        <datalist id="modelList"></datalist>
+        <button class="btn sm ghost" id="probeModelsBtn">探测模型</button>
+      </div>
+      <div class="small muted" style="margin-top:4px" id="modelProbeStatus">尚未探测模型</div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn sm ghost" id="testApiBtn">探测 API 可用</button>
+        <span class="small muted" id="apiTestStatus">未测试</span>
       </div>
       <div class="row" style="margin-top:12px">
         <button class="btn" id="saveSettings">保存设置</button>
         <button class="btn danger sm" id="resetBtn">清空全部数据</button>
+      </div>
+      <div class="small muted" style="margin-top:6px">
+        配置保存到本机 localStorage（绑定本地文件时同时写入文件），刷新后自动恢复；API Key 只保存在你的设备上。
       </div>
     </div>
     <div class="card">
@@ -334,7 +347,19 @@ const $$=s=>[...document.querySelectorAll(s)];
 /* ---------- storage ---------- */
 const KEY='shuati_v1';
 const PROGRESS_KEY='shuati_progress';
-let DB={banks:[],settings:{apiKey:'',aiProxy:'',dark:false}};
+const DEFAULT_SETTINGS={apiKey:'',apiBase:'',model:'',aiProxy:'',dark:false};
+function normalizeSettings(s){
+  s=s||{};
+  const out={...DEFAULT_SETTINGS};
+  for(const k of ['apiKey','apiBase','model','aiProxy'])if(s[k]!=null)out[k]=String(s[k]);
+  if(s.dark!=null)out.dark=!!s.dark;
+  // 旧版只填了 Worker 代理地址：迁到通用 API 地址
+  if(!out.apiBase&&out.aiProxy)out.apiBase=String(out.aiProxy).replace(/\/glm\/?$/i,'');
+  // 旧版只有 Key 没有模型名：给一个能用的默认值
+  if(!out.model&&out.apiKey)out.model='glm-4-flash';
+  return out;
+}
+let DB={banks:[],settings:{...DEFAULT_SETTINGS}};
 let fileHandle=null; // OPFS file handle
 
 /* ---------- 加密题库解锁（AES-GCM） ---------- */
@@ -369,7 +394,7 @@ async function encryptEnc(plain,pwd){
   return btoa(String.fromCharCode(...out));
 }
 
-function loadLocal(){try{return JSON.parse(localStorage.getItem(KEY))||{banks:[],settings:{apiKey:'',aiProxy:'',dark:false}}}catch(e){return {banks:[],settings:{apiKey:'',aiProxy:'',dark:false}}}}
+function loadLocal(){try{const d=JSON.parse(localStorage.getItem(KEY));if(!d||!Array.isArray(d.banks))return {banks:[],settings:{...DEFAULT_SETTINGS}};d.settings=normalizeSettings(d.settings);return d}catch(e){return {banks:[],settings:{...DEFAULT_SETTINGS}}}}
 function saveLocal(){localStorage.setItem(KEY,JSON.stringify(DB))}
 
 async function loadFile(){
@@ -378,7 +403,7 @@ async function loadFile(){
     const file=await fileHandle.getFile();
     const text=await file.text();
     const d=JSON.parse(text);
-    if(d&&Array.isArray(d.banks)){DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};return true}
+    if(d&&Array.isArray(d.banks)){DB=d;DB.settings=normalizeSettings(DB.settings);syncSettingsUI();return true}
   }catch(e){}
   return false;
 }
@@ -396,6 +421,7 @@ async function save(){saveLocal();await saveFile()}
 async function load(){
   const ok=await loadFile();
   if(!ok)DB=loadLocal();
+  syncSettingsUI();
 }
 
 function saveProgress(){
@@ -1347,22 +1373,106 @@ $('#reviewStart').onclick=()=>{
   P={bank,qs,idx:0,sel:[],review:true,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};renderQuestion();
 };
 
-/* ---------- AI explain (zhipu glm-4-flash) ---------- */
+/* ---------- AI 接口：OpenAI 兼容（直连 / Worker 通用） ---------- */
+function aiConfig(){
+  const s=DB.settings||{};
+  return {
+    key:String(s.apiKey||'').trim(),
+    base:String(s.apiBase||'').trim().replace(/\/+$/,''),
+    model:String(s.model||'').trim()
+  };
+}
+function apiEndpoints(base){
+  let b=String(base||'').trim().replace(/\/+$/,'');
+  // 允许直接粘贴完整端点或旧版 /glm 代理地址；保留 /v1 版本前缀
+  b=b.replace(/\/(chat\/completions|models|glm)$/i,'').replace(/\/+$/,'');
+  return {models:b+'/models',chat:b+'/chat/completions'};
+}
+function missingAiConfig(c,needModel){
+  const miss=[];
+  if(!c.key)miss.push('API Key');
+  if(!c.base)miss.push('API 地址');
+  if(needModel&&!c.model)miss.push('模型名称');
+  return miss;
+}
+async function aiFetch(url,c,body){
+  const init={method:body?'POST':'GET',headers:{'Authorization':'Bearer '+c.key,'Content-Type':'application/json'}};
+  if(body)init.body=JSON.stringify(body);
+  let res;
+  try{res=await fetch(url,init)}catch(e){throw new Error('网络/CORS 失败：'+(e&&e.message||e))}
+  const text=await res.text();
+  let data={};
+  try{data=JSON.parse(text)}catch(e){data={raw:String(text).slice(0,300)}}
+  if(!res.ok){
+    const msg=(data&&data.error&&(data.error.message||data.error))||data.message||data.raw||('HTTP '+res.status);
+    throw new Error(String(msg).slice(0,300));
+  }
+  return data;
+}
+async function probeModels(){
+  const c=aiConfig();
+  const miss=missingAiConfig(c,false);
+  const st=$('#modelProbeStatus');
+  if(miss.length){if(st)st.textContent='请先填写 '+miss.join('、');toast('请先填写 '+miss.join('、'));return []}
+  const btn=$('#probeModelsBtn');if(btn){btn.disabled=true;btn.textContent='探测中…'}
+  if(st)st.textContent='正在请求模型列表…';
+  try{
+    const data=await aiFetch(apiEndpoints(c.base).models,c);
+    const ids=(Array.isArray(data.data)?data.data:[]).map(x=>typeof x==='string'?x:(x&&(x.id||x.name))).filter(Boolean);
+    if(!ids.length)throw new Error('接口未返回模型列表');
+    const dl=$('#modelList');
+    if(dl)dl.innerHTML=ids.map(m=>`<option value="${esc(m)}"></option>`).join('');
+    if(st)st.textContent='探测到 '+ids.length+' 个模型，已填入下拉框';
+    toast('探测到 '+ids.length+' 个模型');
+    return ids;
+  }catch(e){
+    const msg=e&&e.message||String(e);
+    if(st)st.textContent='探测失败：'+msg;
+    toast('模型探测失败：'+msg);
+    return [];
+  }finally{if(btn){btn.disabled=false;btn.textContent='探测模型'}}
+}
+async function testAiApi(){
+  const c=aiConfig();
+  const miss=missingAiConfig(c,true);
+  const st=$('#apiTestStatus');
+  if(miss.length){if(st)st.textContent='缺少 '+miss.join('、');toast('请先填写 '+miss.join('、'));return false}
+  const btn=$('#testApiBtn');if(btn){btn.disabled=true;btn.textContent='测试中…'}
+  if(st)st.textContent='正在测试…';
+  const t0=Date.now();
+  try{
+    const data=await aiFetch(apiEndpoints(c.base).chat,c,{
+      model:c.model,messages:[{role:'user',content:'只回复 OK'}],temperature:0,max_tokens:8
+    });
+    const txt=data&&data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content;
+    if(st)st.textContent='可用（'+(Date.now()-t0)+'ms）'+(txt?' · 返回：'+String(txt).slice(0,40):'');
+    toast('API 可用');
+    return true;
+  }catch(e){
+    const msg=e&&e.message||String(e);
+    if(st)st.textContent='不可用：'+msg;
+    toast('API 不可用：'+msg);
+    return false;
+  }finally{if(btn){btn.disabled=false;btn.textContent='探测 API 可用'}}
+}
+window.probeModels=probeModels;window.testAiApi=testAiApi;
+
+/* ---------- AI explain（OpenAI 兼容：直连 / Worker） ---------- */
 async function aiExplain(q){
-  const key=DB.settings.apiKey;
-  const proxy=(DB.settings.aiProxy||'').trim();
-  const fb=($('#fb')||document.createElement('div'));
-  if(!key && !proxy){
+  const c=aiConfig();
+  const miss=missingAiConfig(c,true);
+  if(miss.length){
     if(q.type==='fill'){
-      // 填空题未配 Key：直接展示参考答案
+      // 未配置完整 AI 参数：填空题仍展示参考答案
       const blankCount=(q.stem.match(/_{3,}/g)||[]).length;
       const blanks=parseFillAns(q.ans,blankCount);
       const html=blanks.map((refs,i)=>`<b>${blanks.length>1?('第'+(i+1)+'空 '):''}答案：</b>${refs.map(esc).join(' / ')}`).join('<br>');
+      const fb=$('#fb')||document.createElement('div');
       fb.className='feedback ok';
       fb.innerHTML=`<div>📖 参考答案：<br>${html}</div>${q.explanation?'<div style="margin-top:6px">📖 '+esc(q.explanation)+'</div>':''}`;
     }else{
-      toast('未配置 AI 代理或 Key，去「设置」填入即可用 AI 解析');
-      if(q.explanation)$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`;
+      toast('请到「设置」填写 '+miss.join('、')+' 后再用 AI 解析');
+      if(q.explanation&&$('#fb'))$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`;
     }
     return;
   }
@@ -1371,24 +1481,13 @@ async function aiExplain(q){
     const typeName=q.type==='judge'?'判断题':q.type==='fill'?'填空题':'选择题';
     const optTxt=q.type==='fill'?'（无选项，答案：'+q.ans.join(' / ')+'）':('。选项：'+q.options.map(o=>o.k+'.'+o.t).join('；'));
     const prompt=`你是一位严谨的${typeName}讲解老师。题目：${q.stem}${optTxt}。正确答案：${q.ans.join('、')}。请用简洁中文讲清楚为什么是它、易错点是什么（120字内）。`;
-    let txt='';
-    if(proxy){
-      // 走代理（推荐，绕过 CORS，Key 藏在 Worker 端）
-      const res=await fetch(proxy,{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({prompt})});
-      const j=await res.json();
-      txt=(j&&j.content)||'（无返回）';
-    }else{
-      // 直连智谱（仅桌面端可能可用，手机端会被 CORS 拦截）
-      const res=await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions',{
-        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
-        body:JSON.stringify({model:'glm-4-flash',messages:[{role:'user',content:prompt}],temperature:0.6})});
-      const j=await res.json();txt=j.choices?.[0]?.message?.content||'（无返回）';
-    }
+    const data=await aiFetch(apiEndpoints(c.base).chat,c,{
+      model:c.model,messages:[{role:'user',content:prompt}],temperature:0.6
+    });
+    const txt=data&&data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content||'（无返回）';
     $('#fb').innerHTML=`<div class="feedback ok">🤖 AI 解析：<br>${esc(txt)}</div>`;
-  }catch(e){toast('AI 解析失败（网络/CORS），已回退');
-    if(q.explanation)$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`}
+  }catch(e){toast('AI 解析失败：'+(e&&e.message||e));
+    if(q.explanation&&$('#fb'))$('#fb').innerHTML=`<div class="feedback ok">📖 ${esc(q.explanation)}</div>`}
   finally{if(btn){btn.disabled=false;btn.textContent='AI 解析'}}
 }
 
@@ -1430,7 +1529,7 @@ function exportBackup(){
 function importBackup(file){
   const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);
     if(!d||!Array.isArray(d.banks))throw 0;
-    if(confirm('导入将覆盖当前所有题库与进度，确定？')){snapshot();DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};save();
+    if(confirm('导入将覆盖当前所有题库与进度，确定？')){snapshot();DB=d;DB.settings=normalizeSettings(DB.settings);syncSettingsUI();save();
       renderBanks();fillBankSelects();renderReviewBoxes();toast('已恢复备份')}
   }catch(e){toast('备份文件无效')}};r.readAsText(file);
 }
@@ -1472,7 +1571,7 @@ function restoreBackup(i){
   snapshot();
   try{
     const d=JSON.parse(list[i].data);
-    DB=d;if(!DB.settings)DB.settings={apiKey:'',aiProxy:'',dark:false};
+    DB=d;DB.settings=normalizeSettings(DB.settings);syncSettingsUI();
     save();renderBanks();fillBankSelects();renderReviewBoxes();renderBackups();toast('已恢复备份');
   }catch(e){toast('备份损坏，无法恢复')}
 }
@@ -1667,10 +1766,28 @@ function renderStats(){
 }
 
 /* ---------- settings ---------- */
-$('#apiKey').value=DB.settings.apiKey||'';
-$('#aiProxy').value=DB.settings.aiProxy||'';
-$('#saveSettings').onclick=()=>{DB.settings.apiKey=$('#apiKey').value.trim();DB.settings.aiProxy=$('#aiProxy').value.trim();save();toast('已保存')};
-$('#resetBtn').onclick=()=>{if(confirm('清空所有题库与进度？不可恢复')){snapshot();localStorage.removeItem(KEY);fileHandle=null;DB={banks:[],settings:{apiKey:'',aiProxy:'',dark:false}};saveLocal();renderBanks();fillBankSelects();renderReviewBoxes();updateFileStatus();toast('已清空')}};
+function syncSettingsUI(){
+  const s=DB.settings||{};
+  const set=(id,v)=>{const el=$(id);if(el)el.value=v||''};
+  set('#apiKey',s.apiKey);set('#apiBase',s.apiBase);set('#aiModel',s.model);
+  if($('#modelProbeStatus'))$('#modelProbeStatus').textContent='尚未探测模型';
+  if($('#apiTestStatus'))$('#apiTestStatus').textContent='未测试';
+}
+function saveSettingsFromUI(silent){
+  const s=DB.settings=normalizeSettings(DB.settings);
+  s.apiKey=($('#apiKey')?$('#apiKey').value:'').trim();
+  s.apiBase=($('#apiBase')?$('#apiBase').value:'').trim().replace(/\/+$/,'');
+  s.model=($('#aiModel')?$('#aiModel').value:'').trim();
+  // 保留旧字段，兼容旧备份/旧脚本
+  s.aiProxy=s.apiBase;
+  save();
+  if(!silent)toast('已保存');
+}
+$('#saveSettings').onclick=()=>saveSettingsFromUI();
+['#apiKey','#apiBase','#aiModel'].forEach(id=>{const el=$(id);if(el)el.addEventListener('change',()=>saveSettingsFromUI(true))});
+$('#probeModelsBtn').onclick=probeModels;
+$('#testApiBtn').onclick=testAiApi;
+$('#resetBtn').onclick=()=>{if(confirm('清空所有题库与进度？不可恢复')){snapshot();localStorage.removeItem(KEY);fileHandle=null;DB={banks:[],settings:{...DEFAULT_SETTINGS}};syncSettingsUI();saveLocal();renderBanks();fillBankSelects();renderReviewBoxes();updateFileStatus();toast('已清空')}};
 // 访问密码管理
 function refreshLockStatus(){
   const st=$('#lockStatus');if(!st)return;
