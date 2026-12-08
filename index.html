@@ -219,6 +219,14 @@ D. string
       <input type="text" id="kwFilter" placeholder="留空=全部，如：指针">
       <label>章节筛选（可选）</label>
       <select id="secFilter"><option value="">全部章节</option></select>
+      <label>题型（可选）</label>
+      <select id="typeFilter">
+        <option value="">全部题型</option>
+        <option value="single">单选</option>
+        <option value="multiple">多选</option>
+        <option value="judge">判断</option>
+        <option value="fill">填空</option>
+      </select>
       <label>题目范围（可选，留空=全部）</label>
       <div class="row">
         <input type="text" id="rangeCount" placeholder="做几题，如 20">
@@ -271,7 +279,8 @@ D. string
       <input type="text" id="apiBase" placeholder="https://api.deepseek.com/v1 或 Worker 地址">
       <div class="small muted" style="margin-top:4px">
         支持 OpenAI 兼容接口：可直连，也可填 Cloudflare Worker 地址（需兼容 /models 与 /chat/completions）。
-        手机端直连可能被 CORS 拦截，建议填 Worker 地址。
+        注意：HTTPS 页面不能直接请求 <code>http://127.0.0.1</code> 本地接口（混合内容会被浏览器拦截）；本地接口请用本地 HTTP 页面打开，或走 HTTPS 隧道 / Worker。
+        手机端直连第三方 API 可能被 CORS 拦截，建议填 Worker 地址。
       </div>
       <label style="margin-top:12px">模型名称（必填，可手动输入或探测）</label>
       <div class="row">
@@ -1017,6 +1026,8 @@ function buildQueue(bank){
   if(kw)qs=qs.filter(q=>(q.stem+' '+q.options.map(o=>o.t).join(' ')+' '+(q.explanation||'')).includes(kw));
   const sec=($('#secFilter')&&$('#secFilter').value)||'';
   if(sec)qs=qs.filter(q=>(q.section||'未分类')===sec);
+  const tf=($('#typeFilter')&&$('#typeFilter').value)||'';
+  if(tf)qs=qs.filter(q=>q.type===tf);
   if(mode==='judge')qs=qs.filter(q=>q.type==='judge');
   if(mode==='star')qs=qs.filter(q=>q.starred);
   if(mode==='weak')qs.sort((a,b)=>(a.box-b.box)||((a.wrong-a.correct)-(b.wrong-b.correct)));
@@ -1399,7 +1410,18 @@ async function aiFetch(url,c,body){
   const init={method:body?'POST':'GET',headers:{'Authorization':'Bearer '+c.key,'Content-Type':'application/json'}};
   if(body)init.body=JSON.stringify(body);
   let res;
-  try{res=await fetch(url,init)}catch(e){throw new Error('网络/CORS 失败：'+(e&&e.message||e))}
+  try{res=await fetch(url,init)}catch(e){
+    let hint='';
+    if(/^http:/i.test(url)&&/^https:/i.test(location.protocol||'')){
+      hint='；HTTPS 页面禁止请求 HTTP 本地接口（混合内容），请用本地 HTTP 页面打开，或把接口改成 HTTPS / 走 Worker';
+    }else{
+      let cross=false;
+      try{cross=new URL(url).origin!==location.origin}catch(_){ }
+      if(cross)hint='；浏览器拦截了跨域请求，请让 API 后端放行 CORS / OPTIONS / Authorization，或改用 Worker 地址';
+    }
+    console.error('AI 请求失败：',url,e);
+    throw new Error('网络/CORS 失败：'+(e&&e.message||e)+hint);
+  }
   const text=await res.text();
   let data={};
   try{data=JSON.parse(text)}catch(e){data={raw:String(text).slice(0,300)}}
