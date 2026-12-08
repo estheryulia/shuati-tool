@@ -1013,7 +1013,9 @@ function renderBanks(){
   const el=$('#bankList');if(!DB.banks.length){el.innerHTML='<div class="card muted small">还没有题库，先导入一个吧。</div>';return}
   el.innerHTML=DB.banks.map(b=>{
     const done=b.questions.filter(q=>q.correct+q.wrong>0).length;
-    const acc=done?Math.round(b.questions.reduce((s,q)=>s+q.correct,0)/done*100):0;
+    const c=b.questions.reduce((s,q)=>s+q.correct,0);
+    const w=b.questions.reduce((s,q)=>s+q.wrong,0);
+    const acc=(c+w)?Math.round(c/(c+w)*100):0;
     return `<div class="bank"><div><b>${esc(b.name)}</b><div class="meta">${b.questions.length} 题 · 已练 ${done} · 正确率 ${acc}%</div></div>
     <div class="row"><button class="btn sm" onclick="goPractice('${b.id}')">练习</button>
     <button class="btn sm ghost" onclick="goReview('${b.id}')">复习</button>
@@ -1922,7 +1924,9 @@ function renderStats(){
   let html='';
   DB.banks.forEach(b=>{
     const done=b.questions.filter(q=>q.correct+q.wrong>0);
-    const acc=done.length?Math.round(done.reduce((s,q)=>s+q.correct,0)/done.length*100):0;
+    const cTot=b.questions.reduce((s,q)=>s+q.correct,0);
+    const wTot=b.questions.reduce((s,q)=>s+q.wrong,0);
+    const acc=(cTot+wTot)?Math.round(cTot/(cTot+wTot)*100):0;
     const weak=b.questions.filter(q=>q.box<=2).length;
     const mastered=b.questions.filter(q=>q.box>=5).length;
     const starred=b.questions.filter(q=>q.starred).length;
