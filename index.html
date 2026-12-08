@@ -332,6 +332,16 @@ D. string
       </div>
     </div>
     <div class="card">
+      <b>做题进度存档（改题不丢进度）</b>
+      <div class="small muted" style="margin:6px 0">只保存「做题进度」（对错次数、收藏、复习盒等），不包含题目本身。改题后重新导入题库，再用「导入进度」把之前的进度套回来——按题干+答案自动匹配，即使题目顺序变了、id 变了也能对上。</div>
+      <div class="row">
+        <button class="btn ghost sm" id="exportProgBtn">导出进度</button>
+        <button class="btn ghost sm" id="importProgBtn">导入进度</button>
+        <input type="file" id="progFile" accept=".json" style="display:none">
+      </div>
+      <div class="small muted" style="margin-top:6px" id="progStatus"></div>
+    </div>
+    <div class="card">
       <b>自动备份（误删可回滚）</b>
       <div class="small muted" style="margin:6px 0">删除题库 / 清空数据 / 覆盖导入前会自动留一份快照（最多 10 份），也可手动备份。</div>
       <div class="row">
@@ -617,6 +627,18 @@ function mkQ(b){
   return {id:uid(),section:b.section||'',type:b.type||'single',stem:b.stem||'',
     options:b.options||[],ans:b.ans||[],explanation:b.explanation||'',
     box:1,nextReview:Date.now(),correct:0,wrong:0,last:null,starred:false,times:[]};
+}
+// 题目稳定指纹：不依赖随机 id，改题后重新导入也能匹配进度
+// 用「题干 + 题型 + 选项字母序列 + 答案字母集合」做键：改选项/答案的文字不影响匹配，只有改题干文字才会失配
+function qFingerprint(q){
+  const opts=(q.options||[]).map(o=>o.k).join('');
+  const ans=(q.ans||[]).slice().sort().join('');
+  const key=norm(q.stem)+'||'+q.type+'||'+opts+'||'+ans;
+  return hashCode(key);
+}
+function hashCode(s){
+  let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))|0}
+  return (h>>>0).toString(36);
 }
 
 /* ---------- 试卷智能解析（移植自原型，自包含不污染全局） ---------- */
@@ -1612,6 +1634,58 @@ $('#exportWrongBtn').onclick=exportWrong;
 $('#exportBackupBtn').onclick=exportBackup;
 $('#importBackupBtn').onclick=()=>$('#backupFile').click();
 $('#backupFile').onchange=e=>{if(e.target.files[0])importBackup(e.target.files[0]);e.target.value=''};
+
+/* ---------- 做题进度存档（改题不丢进度） ---------- */
+function collectProgress(){
+  const prog={version:1,exported:Date.now(),items:{}};
+  DB.banks.forEach(b=>b.questions.forEach(q=>{
+    const fp=qFingerprint(q);
+    prog.items[fp]={
+      bank:b.name,section:q.section||'',type:q.type,stem:q.stem,
+      correct:q.correct||0,wrong:q.wrong||0,box:q.box||1,
+      nextReview:q.nextReview||0,last:q.last||null,starred:!!q.starred,times:q.times||[]
+    };
+  }));
+  return prog;
+}
+function exportProgress(){
+  const prog=collectProgress();
+  const n=Object.keys(prog.items).length;
+  const blob=new Blob([JSON.stringify(prog,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='shuati-progress-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+  $('#progStatus').textContent='已导出 '+n+' 题的进度';
+  toast('进度已导出');
+}
+function applyProgress(prog){
+  const items=prog.items||{};
+  let matched=0,missed=0;
+  DB.banks.forEach(b=>b.questions.forEach(q=>{
+    const fp=qFingerprint(q);
+    const p=items[fp];
+    if(!p){missed++;return}
+    q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
+    q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
+    q.starred=!!p.starred;q.times=p.times||[];
+    matched++;
+  }));
+  return {matched,missed};
+}
+function importProgress(file){
+  const r=new FileReader();r.onload=()=>{try{
+    const prog=JSON.parse(r.result);
+    if(!prog||typeof prog.items!=='object')throw 0;
+    const r2=applyProgress(prog);
+    save();renderBanks();fillBankSelects();renderReviewBoxes();renderWrongBook();
+    const el=$('#progStatus');
+    el.textContent='已恢复 '+r2.matched+' 题进度'+(r2.missed?('，'+r2.missed+' 题未匹配（题目有改动或不存在）'):'');
+    toast('进度已导入');
+  }catch(e){toast('进度文件无效')}};
+  r.readAsText(file);
+}
+$('#exportProgBtn').onclick=exportProgress;
+$('#importProgBtn').onclick=()=>$('#progFile').click();
+$('#progFile').onchange=e=>{if(e.target.files[0])importProgress(e.target.files[0]);e.target.value=''};
 
 /* ---------- 自动备份（误删可回滚） ---------- */
 const BACKUP_KEY='shuati_backups';
