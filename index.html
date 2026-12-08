@@ -251,6 +251,18 @@ D. string
         <button class="btn ghost sm" id="exportWrongBtn">导出错题本(PDF)</button>
       </div>
     </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <b>错题本</b>
+        <span class="muted small" id="wrongCount"></span>
+      </div>
+      <div class="muted small" style="margin:6px 0">做错过的题永久保留（答对也不移除），考前集中回顾。点「重做错题」可再练一遍。</div>
+      <div id="wrongBookList" style="max-height:60vh;overflow:auto"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="redoWrongBtn">重做全部错题</button>
+        <button class="btn ghost sm" id="clearWrongBtn">清空错题本</button>
+      </div>
+    </div>
     <div id="reviewArea"></div>
   </section>
 
@@ -1258,16 +1270,17 @@ function skipQuestion(){
   if(P.idx<P.qs.length-1){P.idx++;renderQuestion()}
   else finishPractice();
 }
+function findQAnywhere(id){for(const b of DB.banks){const q=b.questions.find(x=>x.id===id);if(q)return q}return null}
 function finishPractice(){
   clearProgress();
   const total=P.orig.length;
   const answered=[...P.answered];
   const done=answered.length;
-  const okCount=answered.filter(id=>{const q=P.bank.questions.find(x=>x.id===id);return q&&q.last==='ok'}).length;
+  const okCount=answered.filter(id=>{const q=findQAnywhere(id);return q&&q.last==='ok'}).length;
   const acc=done?Math.round(okCount/done*100):0;
   const skipCount=total-done;
   const retried=P.retried.size;
-  const times=answered.map(id=>{const q=P.bank.questions.find(x=>x.id===id);return q&&q.times&&q.times.length?q.times[q.times.length-1]:null}).filter(Boolean);
+  const times=answered.map(id=>{const q=findQAnywhere(id);return q&&q.times&&q.times.length?q.times[q.times.length-1]:null}).filter(Boolean);
   const avg=times.length?(times.reduce((a,b)=>a+b,0)/times.length/1000).toFixed(1):'—';
   let extra='';
   if(retried)extra+=` · 重做 ${retried} 题`;
@@ -1376,6 +1389,46 @@ function renderReviewBoxes(){
   const due=DB.banks.reduce((s,bk)=>s+dueQuestions(bk).length,0);
   $('#dueInfo').textContent='待复习 '+due+' 题';
 }
+function collectWrong(){
+  const out=[];
+  DB.banks.forEach(b=>b.questions.forEach(q=>{if(q.wrong>0)out.push({bank:b.name,q})}));
+  return out;
+}
+function renderWrongBook(){
+  const wrong=collectWrong();
+  $('#wrongCount').textContent='共 '+wrong.length+' 题';
+  const list=$('#wrongBookList');
+  if(!wrong.length){list.innerHTML='<div class="muted small">还没有错题，去练习吧～</div>';return}
+  list.innerHTML=wrong.map((w,i)=>{
+    const q=w.q;
+    const typeLabel=q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='fill'?'填空':'单选';
+    const opts=q.options.map(o=>{
+      const ok=q.ans.includes(o.k);
+      return `<div style="margin:2px 0" class="${ok?'ok':''}">${ok?'✅':'　　'}${o.k}. ${esc(o.t)}</div>`;
+    }).join('');
+    const exp=q.explanation?`<div class="exp" style="margin-top:6px">📖 ${esc(q.explanation)}</div>`:'';
+    return `<div class="card" style="margin:8px 0;padding:10px 12px">
+      <div class="small muted">${i+1}. 【${typeLabel}】${esc(w.bank)}${q.section?' · '+esc(q.section):''} · 错 ${q.wrong} 次</div>
+      <div style="margin:6px 0;font-weight:600;white-space:pre-wrap">${esc(q.stem)}</div>
+      ${opts}${exp}
+    </div>`;
+  }).join('');
+}
+$('#redoWrongBtn').onclick=()=>{
+  const wrong=collectWrong();
+  if(!wrong.length){toast('还没有错题');return}
+  // 按题库分组，优先用第一个题库开始重做；跨题库的错题合并进一个队列
+  const bank=DB.banks.find(b=>b.questions.some(q=>q.wrong>0));
+  if(!bank){toast('还没有错题');return}
+  const qs=wrong.map(w=>w.q).filter((q,i,a)=>a.findIndex(x=>x.id===q.id)===i);
+  P={bank,qs,idx:0,sel:[],review:false,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};
+  switchView('practice');renderQuestion();
+};
+$('#clearWrongBtn').onclick=()=>{
+  if(!confirm('清空所有错题记录？（只清除“错题本”里的记录，题目本身不删）'))return;
+  DB.banks.forEach(b=>b.questions.forEach(q=>{q.wrong=0}));
+  save();renderWrongBook();toast('错题本已清空');
+};
 function goReview(id){switchView('review');if(id)$('#reviewBank').value=id;renderReviewBoxes()}
 window.goReview=goReview;
 $('#reviewStart').onclick=()=>{
@@ -1840,7 +1893,7 @@ function switchView(v){
   ['home','practice','review','stats','settings'].forEach(s=>$('#view-'+s).classList.toggle('hidden',s!==v));
   if(v==='home')renderBanks();
   if(v==='practice')fillBankSelects();
-  if(v==='review')renderReviewBoxes();
+  if(v==='review'){renderReviewBoxes();renderWrongBook();}
   if(v==='stats')renderStats();
   if(v==='settings'){renderBackups();refreshLockStatus();}
 }
