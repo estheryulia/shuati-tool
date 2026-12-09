@@ -1066,8 +1066,19 @@ function buildQueue(bank){
   if(tf)qs=qs.filter(q=>q.type===tf);
   if(mode==='judge')qs=qs.filter(q=>q.type==='judge');
   if(mode==='star')qs=qs.filter(q=>q.starred);
-  if(mode==='weak')qs.sort((a,b)=>(a.box-b.box)||((a.wrong-a.correct)-(b.wrong-b.correct)));
-  if(mode==='shuffle'){for(let i=qs.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[qs[i],qs[j]]=[qs[j],qs[i]]}}
+  if(mode==='weak'){qs.sort((a,b)=>(a.box-b.box)||((a.wrong-a.correct)-(b.wrong-b.correct)));return capQueue(qs)}
+  // 未做优先：没做过的题（correct+wrong===0）排前面，做过的排后面
+  const fresh=qs.filter(q=>q.correct+q.wrong===0);
+  const done=qs.filter(q=>q.correct+q.wrong>0);
+  if(mode==='shuffle'){
+    const sh=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+    qs=sh(fresh).concat(sh(done));
+  }else{
+    qs=fresh.concat(done);
+  }
+  return capQueue(qs);
+}
+function capQueue(qs){
   const n=parseInt($('#rangeCount').value);if(n>0&&n<qs.length)qs=qs.slice(0,n);
   return qs;
 }
