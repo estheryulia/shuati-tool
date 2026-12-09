@@ -1097,6 +1097,7 @@ function renderQuestion(){
   const total=P.qs.length;
   P.qStart=Date.now();
   const area=$('#practiceArea');
+  area.dataset.locked='';  // 每渲染新题都重置锁定（否则跳题/跳过后下一题点选项没反应）
   const curOrig=P.orig.findIndex(o=>o.id===q.id);
   const nav=P.orig.map((qq,i)=>{
     let cls='qn';
@@ -1327,7 +1328,6 @@ function finishPractice(){
   $('#practiceArea').innerHTML=html;
 }
 function nextQuestion(){
-  $('#practiceArea').dataset.locked='';
   if(P.idx<P.qs.length-1){P.idx++;saveProgress();renderQuestion()}
   else finishPractice();
 }
