@@ -884,10 +884,11 @@ function importText(name,text,ext,examMode){
   else if(ext==='csv')qs=parseCSV(text);
   else qs=parseTXT(text);
   if(!qs.length){toast('没解析出题目，检查格式');return}
-  // 去重：与已有题库题干完全相同则跳过
-  const seen=new Set(DB.banks.flatMap(b=>b.questions.map(q=>norm(q.stem))));
+  // 去重：题干+选项内容完全相同才判为重复（题干相同但选项不同=不同题）
+  const dedupKey=q=>norm(q.stem)+'||'+q.type+'||'+(q.options||[]).map(o=>o.k+':'+norm(o.t)).join('|');
+  const seen=new Set(DB.banks.flatMap(b=>b.questions.map(dedupKey)));
   const before=qs.length;
-  qs=qs.filter(q=>{const k=norm(q.stem);if(!k||seen.has(k))return false;seen.add(k);return true;});
+  qs=qs.filter(q=>{const k=dedupKey(q);if(!norm(q.stem)||seen.has(k))return false;seen.add(k);return true;});
   const dup=before-qs.length;
   if(!qs.length){toast('全部为重复题，未导入');return}
   DB.banks.push({id:uid(),name:name||('题库'+DB.banks.length),questions:qs,created:Date.now()});
