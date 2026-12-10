@@ -1209,6 +1209,7 @@ function submitAnswer(){
     return;
   }
   let sel;
+  if(area.dataset.locked)return;  // 防重复提交（单选/多选）
   if(q.type==='multiple')sel=$$('#opts .opt.sel').map(e=>e.dataset.k).sort();
   else{const s=$('#opts .opt.sel');sel=s?[$('#opts .opt.sel').dataset.k]:[]}
   const ans=q.ans.slice().sort();
@@ -1342,14 +1343,15 @@ function bindKeys(q){
     if(/^[1-9]$/.test(e.key)){
       const idx=parseInt(e.key)-1;
       const opt=$$('#opts .opt')[idx];
-      if(opt&&!area.dataset.locked)opt.click();
+      if(opt&&!area.dataset.locked){e.preventDefault();opt.click();}
       return;
     }
     if(e.key==='Enter'){
+      e.preventDefault();
       if(area.dataset.locked)nextQuestion();else submitAnswer();
       return;
     }
-    if(e.key===' '){if(area.dataset.locked){e.preventDefault();nextQuestion();}return;}
+    if(e.key===' '){e.preventDefault();if(area.dataset.locked){nextQuestion();}return;}
     if(e.key==='s'||e.key==='S'){if(!area.dataset.locked)skipQuestion();return;}
     if(e.key==='f'||e.key==='F'){
       q.starred=!q.starred;save();
