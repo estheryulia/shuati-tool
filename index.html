@@ -226,6 +226,8 @@ D. string
         <option value="multiple">多选</option>
         <option value="judge">判断</option>
         <option value="fill">填空</option>
+        <option value="read">程序阅读</option>
+        <option value="complete">完善程序</option>
       </select>
       <label>题目范围（可选，留空=全部）</label>
       <div class="row">
@@ -569,7 +571,7 @@ function parseCSV(text){
 }
 function parseTXT(text){
   const lines=text.split(/\r?\n/);
-  let section='',cur=null,blocks=[],ansRaw=[],starMarks=[],expBuf=[],expOn=false;
+  let section='',cur=null,blocks=[],ansRaw=[],starMarks=[],expBuf=[],expOn=false,pendingType=null;
   const flush=()=>{
     if(cur){
       cur.explanation=expBuf.join(' ').trim();
@@ -581,17 +583,19 @@ function parseTXT(text){
           .split('').filter(x=>/^[A-H]$/.test(x));
         blocks.push(cur);
       }else if(ansRaw.length&&cur.stem){
-        // 填空题：答案保留原文本
-        cur.type='fill';cur.options=[];cur.ans=ansRaw;
+        // 填空题/程序阅读题/完善程序题：答案保留原文本
+        cur.type=pendingType||'fill';cur.options=[];cur.ans=ansRaw;
         blocks.push(cur);
       }
     }
-    cur=null;ansRaw=[];starMarks=[];expBuf=[];expOn=false;
+    cur=null;ansRaw=[];starMarks=[];expBuf=[];expOn=false;pendingType=null;
   };
   for(let raw of lines){
     const t=raw.trim();
     if(t===''){if(cur&&((cur.options&&cur.options.length)||ansRaw.length||expBuf.length||cur.stem))flush();continue}
     if(/^#\s/.test(t)){flush();section=t.replace(/^#\s*/,'');continue}
+    // 题型标记行：[程序阅读] / [完善程序]
+    if(t==='[程序阅读]'||t==='[完善程序]'){pendingType=t==='[程序阅读]'?'read':'complete';continue}
     if(/^解析\s*[:：]/.test(t)){expOn=true;expBuf.push(t.replace(/^解析\s*[:：]/,'').trim());continue}
     if(expOn){expBuf.push(t);continue}
     if(/^答案\s*[:：]/.test(t)){
@@ -610,7 +614,7 @@ function parseTXT(text){
   }
   flush();
   const out=blocks.map(b=>{
-    if(b.type==='fill')return mkQ(b);
+    if(b.type==='fill'||b.type==='read'||b.type==='complete')return mkQ(b);
     const ts=b.options.map(o=>o.t);
     if(b.ans.length>1)b.type='multiple';
     if(ts.length===2&&ts.includes('对')&&ts.includes('错'))b.type='judge';
@@ -620,7 +624,7 @@ function parseTXT(text){
     }
     if(b.type==='judge'&&(!b.options||b.options.length===0))b.options=[{k:'A',t:'对'},{k:'B',t:'错'}];
     return mkQ(b);
-  }).filter(q=>q.stem&&(q.type==='fill'?q.ans.length:(q.options.length&&q.ans.length)));
+  }).filter(q=>q.stem&&(isFillType(q)?q.ans.length:(q.options.length&&q.ans.length)));
   return out;
 }
 function mkQ(b){
@@ -628,6 +632,9 @@ function mkQ(b){
     options:b.options||[],ans:b.ans||[],explanation:b.explanation||'',
     box:1,nextReview:Date.now(),correct:0,wrong:0,last:null,starred:false,times:[]};
 }
+// 填空类题型（填空 / 程序阅读 / 完善程序）共用输入框答题逻辑
+function isFillType(q){return q.type==='fill'||q.type==='read'||q.type==='complete'}
+function typeLabelOf(q){return q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='read'?'程序阅读':q.type==='complete'?'完善程序':q.type==='fill'?'填空':'单选'}
 // 题目稳定指纹：不依赖随机 id，改题后重新导入也能匹配进度
 // 用「题干 + 题型 + 选项字母序列 + 答案字母集合」做键：改选项/答案的文字不影响匹配，只有改题干文字才会失配
 function qFingerprint(q){
@@ -1108,11 +1115,11 @@ function renderQuestion(){
     else if(P.skipped.has(qq.id))cls+=' skip';
     return `<span class="${cls}" data-i="${i}">${i+1}</span>`;
   }).join('');
-  const isFill=q.type==='fill';
+  const isFill=isFillType(q);
   const fillStem=isFill?renderFillStem(q.stem):null;
   let optsHtml=q.options.map(o=>`<div class="opt" data-k="${o.k}"><span class="k">${o.k}</span><span>${esc(o.t)}</span></div>`).join('');
   const multiHint=q.type==='multiple'?`<div class="small muted" id="multiHint" style="margin-bottom:6px">多选题 · 已选 0/${q.ans.length} 项</div>`:'';
-  const typeLabel=q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='fill'?'填空':'单选';
+  const typeLabel=typeLabelOf(q);
   area.innerHTML=`<div class="card">
     <div class="progress-top"><span>${q.section?('【'+esc(q.section)+'】'):''} ${P.idx+1}/${total}</span>
       <span><button class="star" id="starBtn" title="收藏/取消收藏">${q.starred?'★':'☆'}</button> ${typeLabel}</span></div>
@@ -1162,7 +1169,7 @@ function renderQuestion(){
 function submitAnswer(){
   const q=P.qs[P.idx];const area=$('#practiceArea');
   // 填空题：读取输入框 → 与参考答案比对 → 显示答案 + 对错 + 解析
-  if(q.type==='fill'&&!area.dataset.locked){
+  if(isFillType(q)&&!area.dataset.locked){
     const inputs=$$('#practiceArea .fill-inp');
     const userAnswers=inputs.map(inp=>inp.value.trim());
     if(userAnswers.every(v=>!v)){toast('请先填写答案');return}
@@ -1375,7 +1382,7 @@ function renderBrowse(){
     else if(qq.last==='bad'||qq.last==='unsure')cls+=' bad';
     return `<span class="${cls}" data-i="${i}">${i+1}</span>`;
   }).join('');
-  const isFill=q.type==='fill';
+  const isFill=isFillType(q);
   const opts=q.options.map(o=>{
     const c=q.ans.includes(o.k);
     return `<div class="opt${c?' correct':''}"><span class="k">${o.k}</span><span>${esc(o.t)}</span>${c?'<span style="margin-left:auto">✅</span>':''}</div>`;
@@ -1383,7 +1390,7 @@ function renderBrowse(){
   const ansBlock=isFill
     ?`<div class="feedback ok" style="margin-top:10px">✅ 参考答案：<br>${q.ans.map((a,i)=>`<b>${q.ans.length>1?('答案'+(i+1)+'：'):''}</b>${esc(a)}`).join('<br>')}${q.explanation?'<div style="margin-top:6px">📖 '+esc(q.explanation)+'</div>':''}</div>`
     :`<div class="feedback ok" style="margin-top:10px">✅ 正确答案：<b>${q.ans.join('、')}</b>${q.explanation?'<div style="margin-top:6px">📖 '+esc(q.explanation)+'</div>':''}</div>`;
-  const typeLabel=q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='fill'?'填空':'单选';
+  const typeLabel=typeLabelOf(q);
   area.innerHTML=`<div class="card">
     <div class="progress-top"><span>${q.section?('【'+esc(q.section)+'】'):''} ${P.idx+1}/${total} · 背题模式</span>
       <span><button class="star" id="starBtn" title="收藏">${q.starred?'★':'☆'}</button> ${typeLabel}</span></div>
@@ -1439,7 +1446,7 @@ function renderWrongBook(){
   if(!wrong.length){list.innerHTML='<div class="muted small">还没有错题，去练习吧～</div>';return}
   list.innerHTML=wrong.map((w,i)=>{
     const q=w.q;
-    const typeLabel=q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='fill'?'填空':'单选';
+    const typeLabel=typeLabelOf(q);
     const opts=q.options.map(o=>{
       const ok=q.ans.includes(o.k);
       return `<div style="margin:2px 0" class="${ok?'ok':''}">${ok?'✅':'　　'}${o.k}. ${esc(o.t)}</div>`;
@@ -1575,7 +1582,7 @@ async function aiExplain(q){
   const c=aiConfig();
   const miss=missingAiConfig(c,true);
   if(miss.length){
-    if(q.type==='fill'){
+    if(isFillType(q)){
       // 未配置完整 AI 参数：填空题仍展示参考答案
       const blankCount=(q.stem.match(/_{3,}/g)||[]).length;
       const blanks=parseFillAns(q.ans,blankCount);
@@ -1591,8 +1598,8 @@ async function aiExplain(q){
   }
   const btn=$('#aiBtn');if(btn){btn.disabled=true;btn.textContent='解析中…'}
   try{
-    const typeName=q.type==='judge'?'判断题':q.type==='fill'?'填空题':'选择题';
-    const optTxt=q.type==='fill'?'（无选项，答案：'+q.ans.join(' / ')+'）':('。选项：'+q.options.map(o=>o.k+'.'+o.t).join('；'));
+    const typeName=q.type==='judge'?'判断题':isFillType(q)?'填空题':'选择题';
+    const optTxt=isFillType(q)?'（无选项，答案：'+q.ans.join(' / ')+'）':('。选项：'+q.options.map(o=>o.k+'.'+o.t).join('；'));
     const prompt=`你是一位严谨的${typeName}讲解老师。题目：${q.stem}${optTxt}。正确答案：${q.ans.join('、')}。请用简洁中文讲清楚为什么是它、易错点是什么（120字内）。`;
     const data=await aiFetch(apiEndpoints(c.base).chat,c,{
       model:c.model,messages:[{role:'user',content:prompt}],temperature:0.6
@@ -1803,7 +1810,7 @@ function renderQList(bank){
     <button class="btn" onclick="openQForm('')">新增题目</button></div>`;
   const list=bank.questions.map((q,i)=>`
     <div class="qitem"><div class="stem">
-      <div class="small muted">${i+1}. ${q.type==='multiple'?'多选':q.type==='judge'?'判断':q.type==='fill'?'填空':'单选'} · ${esc(q.section||'未分类')}${q.starred?' ⭐':''}</div>
+      <div class="small muted">${i+1}. ${typeLabelOf(q)} · ${esc(q.section||'未分类')}${q.starred?' ⭐':''}</div>
       ${esc(q.stem.length>60?q.stem.slice(0,60)+'…':q.stem)}</div>
       <div class="row" style="flex-shrink:0">
         <button class="btn sm ghost" onclick="openQForm('${q.id}')">编辑</button>
@@ -1823,12 +1830,12 @@ function openQForm(qid){
   const type=q?q.type:'single';
   const options=q?q.options.slice():[];
   const ans=q?q.ans.slice():[];
-  const typeOpt=v=>`<option value="${v}"${type===v?' selected':''}>${v==='single'?'单选':v==='multiple'?'多选':v==='judge'?'判断':'填空'}</option>`;
+  const typeOpt=v=>`<option value="${v}"${type===v?' selected':''}>${v==='single'?'单选':v==='multiple'?'多选':v==='judge'?'判断':v==='read'?'程序阅读':v==='complete'?'完善程序':'填空'}</option>`;
   $('#editBody').innerHTML=`
-    <div class="form-row"><label>题型</label><select id="qTypeEdit" onchange="onQTypeChange()">${typeOpt('single')}${typeOpt('multiple')}${typeOpt('judge')}${typeOpt('fill')}</select></div>
+    <div class="form-row"><label>题型</label><select id="qTypeEdit" onchange="onQTypeChange()">${typeOpt('single')}${typeOpt('multiple')}${typeOpt('judge')}${typeOpt('fill')}${typeOpt('read')}${typeOpt('complete')}</select></div>
     <div class="form-row"><label>章节（可选）</label><input type="text" id="qSecEdit" value="${esc(q?q.section||'':'')}"></div>
     <div class="form-row"><label>题干</label><textarea id="qStemEdit" style="min-height:90px">${esc(q?q.stem:'')}</textarea></div>
-    <div class="form-row"><label>${type==='fill'?'答案（每行一个，可多个等价答案）':'选项与答案'}</label><div id="optEdit"></div></div>
+    <div class="form-row"><label>${type==='fill'||type==='read'||type==='complete'?'答案（每行一个，可多个等价答案）':'选项与答案'}</label><div id="optEdit"></div></div>
     <div class="form-row"><label>解析（可选）</label><textarea id="qExpEdit" style="min-height:60px">${esc(q?q.explanation||'':'')}</textarea></div>
     <div class="row">
       <button class="btn" onclick="saveQForm('${qid||''}')">保存</button>
@@ -1839,7 +1846,7 @@ function openQForm(qid){
 function renderOptEdit(type,options,ans){
   const el=$('#optEdit');if(!el)return;
   let rows='';
-  if(type==='fill'){
+  if(type==='fill'||type==='read'||type==='complete'){
     const val=(ans||[]).join('\n');
     rows=`<textarea id="fillAnsEdit" style="min-height:80px;width:100%" placeholder="每行一个答案，如：&#10;main&#10;主函数">${esc(val)}</textarea>`;
   }else if(type==='judge'){
@@ -1869,7 +1876,7 @@ function saveQForm(qid){
   const explanation=$('#qExpEdit').value.trim();
   if(!stem){toast('题干不能为空');return}
   let options=[],ans=[];
-  if(type==='fill'){
+  if(type==='fill'||type==='read'||type==='complete'){
     options=[];
     ans=$('#fillAnsEdit').value.split('\n').map(s=>s.trim()).filter(Boolean);
     if(!ans.length){toast('请填写答案');return}
