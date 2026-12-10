@@ -452,8 +452,13 @@ async function saveFile(){
 
 async function save(){saveLocal();await saveFile()}
 async function load(){
+  const local=loadLocal();
   const ok=await loadFile();
-  if(!ok)DB=loadLocal();
+  // 进度保护：本地缓存与关联文件取「答题次数更多」的一份，避免旧文件覆盖新答对记录
+  if(ok){
+    const cnt=d=>d.banks.reduce((s,b)=>s+b.questions.reduce((t,q)=>t+num(q.correct)+num(q.wrong),0),0);
+    if(cnt(local)>cnt(DB))DB=local;
+  }else DB=local;
   syncSettingsUI();
 }
 
@@ -470,7 +475,7 @@ function restoreProgress(){
     if(!bank||Date.now()-d.timestamp>864e5*3)return false; // discard after 3 days
     const qs=bank.questions.filter(q=>d.skipped.includes(q.id)||!q.last);
     if(!qs.length)return false;
-    P={bank,qs,idx:Math.min(d.idx,qs.length-1),sel:[],answered:new Set(d.answered||[]),skipped:new Set(d.skipped||[]),unsure:new Set(d.unsure||[]),retried:new Set(),orig:qs.slice(),start:d.start||Date.now(),qStart:Date.now()};
+    P={bank,qs,idx:Math.min(d.idx,qs.length-1),sel:[],answered:new Set(d.answered||[]),skipped:new Set(d.skipped||[]),unsure:new Set(d.unsure||[]),retried:new Set(),results:new Map(),orig:qs.slice(),start:d.start||Date.now(),qStart:Date.now()};
     // restore last marks on questions that were already answered
     return true;
   }catch(e){return false}
@@ -532,6 +537,9 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),1800)}
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const norm=s=>(s||'').trim().replace(/\s+/g,'');
+const num=v=>{const n=Number(v);return isFinite(n)?n:0};
+// 统一正确率：答对次数/(答对+答错)；强制数值化，避免旧数据字符串/undefined 导致错乱
+function calcAcc(qs){let c=0,w=0;(qs||[]).forEach(q=>{c+=num(q.correct);w+=num(q.wrong)});return {c,w,acc:(c+w)?Math.round(c/(c+w)*100):0}}
 
 /* ---------- parsing ---------- */
 function detectDelimiter(text){
@@ -1020,11 +1028,9 @@ function autoLoadOnUnlock(){
 function renderBanks(){
   const el=$('#bankList');if(!DB.banks.length){el.innerHTML='<div class="card muted small">还没有题库，先导入一个吧。</div>';return}
   el.innerHTML=DB.banks.map(b=>{
-    const done=b.questions.filter(q=>q.correct+q.wrong>0).length;
-    const c=b.questions.reduce((s,q)=>s+q.correct,0);
-    const w=b.questions.reduce((s,q)=>s+q.wrong,0);
-    const acc=(c+w)?Math.round(c/(c+w)*100):0;
-    return `<div class="bank"><div><b>${esc(b.name)}</b><div class="meta">${b.questions.length} 题 · 已练 ${done} · 正确率 ${acc}%</div></div>
+    const done=b.questions.filter(q=>num(q.correct)+num(q.wrong)>0).length;
+    const {c,w,acc}=calcAcc(b.questions);
+    return `<div class="bank"><div><b>${esc(b.name)}</b><div class="meta">${b.questions.length} 题 · 已练 ${done} · 答对 ${c} / 答错 ${w} · 正确率 ${acc}%</div></div>
     <div class="row"><button class="btn sm" onclick="goPractice('${b.id}')">练习</button>
     <button class="btn sm ghost" onclick="goReview('${b.id}')">复习</button>
     <button class="btn sm ghost" onclick="openBankEditor('${b.id}')">编辑</button>
@@ -1076,8 +1082,8 @@ function buildQueue(bank){
   if(mode==='star')qs=qs.filter(q=>q.starred);
   if(mode==='weak'){qs.sort((a,b)=>(a.box-b.box)||((a.wrong-a.correct)-(b.wrong-b.correct)));return capQueue(qs)}
   // 未做优先：没做过的题（correct+wrong===0）排前面，做过的排后面
-  const fresh=qs.filter(q=>q.correct+q.wrong===0);
-  const done=qs.filter(q=>q.correct+q.wrong>0);
+  const fresh=qs.filter(q=>num(q.correct)+num(q.wrong)===0);
+  const done=qs.filter(q=>num(q.correct)+num(q.wrong)>0);
   if(mode==='shuffle'){
     const sh=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
     qs=sh(fresh).concat(sh(done));
@@ -1097,7 +1103,7 @@ function startPractice(){
   const bank=DB.banks.find(b=>b.id===$('#practiceBank').value);if(!bank){toast('没有题库');return}
   const qs=buildQueue(bank);if(!qs.length){toast(mode==='star'?'还没有收藏题（做题时点 ⭐ 收藏）':mode==='browse'?'无题':'该模式无题');return}
   clearProgress();
-  P={bank,qs,idx:0,sel:[],answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};
+  P={bank,qs,idx:0,sel:[],answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),results:new Map(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};
   if(mode==='browse')renderBrowse();else renderQuestion();
 }
 function renderQuestion(){
@@ -1194,8 +1200,10 @@ function submitAnswer(){
     (q.times=q.times||[]).push(dt);
     P.answered.add(q.id);
     area.dataset.locked=1;
+    q.correct=num(q.correct);q.wrong=num(q.wrong);
     if(allRight){q.correct++;if(q.box<5)q.box++;q.nextReview=Date.now()+boxInterval(q.box)}
     else{q.wrong++;q.box=1;q.nextReview=Date.now()+boxInterval(1)}
+    if(P.results)P.results.set(q.id,allRight);
     q.last=allRight?'ok':'bad';
     let retryMsg='';
     if(!allRight&&!P.retried.has(q.id)){P.retried.add(q.id);P.qs.push(q);retryMsg='<div style="margin-top:6px">🔁 已加入队尾，稍后重做一次</div>'}
@@ -1233,10 +1241,12 @@ function submitAnswer(){
     else if(el.classList.contains('sel'))el.classList.add('wrong');
     el.style.cursor='default'});
   // leitner update
+  q.correct=num(q.correct);q.wrong=num(q.wrong);
   if(right){q.correct++;if(q.box<5)q.box++;q.nextReview=Date.now()+boxInterval(q.box)}
   else{q.wrong++;q.box=1;q.nextReview=Date.now()+boxInterval(1)}
   const unsure=$('#unsureBox')&&$('#unsureBox').checked;
   if(unsure){q.wrong++;q.box=1;q.nextReview=Date.now()+boxInterval(1);P.unsure.add(q.id)}
+  if(P.results)P.results.set(q.id,right&&!unsure);
   q.last=right?'ok':(unsure?'unsure':'bad');
   // 错题即时重做：答错且本轮还没重做过 → 插到队尾再来一次
   let retryMsg='';
@@ -1321,7 +1331,7 @@ function finishPractice(){
   const total=P.orig.length;
   const answered=[...P.answered];
   const done=answered.length;
-  const okCount=answered.filter(id=>{const q=findQAnywhere(id);return q&&q.last==='ok'}).length;
+  const okCount=answered.filter(id=>P.results&&P.results.get(id)===true).length;
   const acc=done?Math.round(okCount/done*100):0;
   const skipCount=total-done;
   const retried=P.retried.size;
@@ -1466,7 +1476,7 @@ $('#redoWrongBtn').onclick=()=>{
   const bank=DB.banks.find(b=>b.questions.some(q=>q.wrong>0));
   if(!bank){toast('还没有错题');return}
   const qs=wrong.map(w=>w.q).filter((q,i,a)=>a.findIndex(x=>x.id===q.id)===i);
-  P={bank,qs,idx:0,sel:[],review:false,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};
+  P={bank,qs,idx:0,sel:[],review:false,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),results:new Map(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};
   switchView('practice');renderQuestion();
 };
 $('#clearWrongBtn').onclick=()=>{
@@ -1479,7 +1489,7 @@ window.goReview=goReview;
 $('#reviewStart').onclick=()=>{
   const bank=DB.banks.find(b=>b.id===$('#reviewBank').value);if(!bank){toast('没有题库');return}
   const qs=dueQuestions(bank);if(!qs.length){toast('暂无到期题，都很棒👍');return}
-  P={bank,qs,idx:0,sel:[],review:true,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};renderQuestion();
+  P={bank,qs,idx:0,sel:[],review:true,answered:new Set(),skipped:new Set(),unsure:new Set(),retried:new Set(),results:new Map(),orig:qs.slice(),start:Date.now(),qStart:Date.now()};renderQuestion();
 };
 
 /* ---------- AI 接口：OpenAI 兼容（直连 / Worker 通用） ---------- */
@@ -1696,7 +1706,7 @@ function applyProgress(prog){
       const p=items[qFingerprint(q)];
       if(!p){missed++;return}
       if(hasProg(p)){
-        q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
+        q.correct=Math.max(num(q.correct),num(p.correct));q.wrong=Math.max(num(q.wrong),num(p.wrong));q.box=Math.max(num(q.box)||1,num(p.box)||1);
         q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
         q.starred=!!p.starred;q.times=p.times||[];
       }
@@ -1721,7 +1731,7 @@ function applyProgress(prog){
       if(!p){missed++;return}
       // 只合并「有实际进度」的字段；空进度项不覆盖已有记录
       if(hasProg(p)){
-        q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
+        q.correct=Math.max(num(q.correct),num(p.correct));q.wrong=Math.max(num(q.wrong),num(p.wrong));q.box=Math.max(num(q.box)||1,num(p.box)||1);
         q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
         q.starred=!!p.starred;q.times=p.times||[];
       }
@@ -1950,9 +1960,7 @@ function renderStats(){
   let html='';
   DB.banks.forEach(b=>{
     const done=b.questions.filter(q=>q.correct+q.wrong>0);
-    const cTot=b.questions.reduce((s,q)=>s+q.correct,0);
-    const wTot=b.questions.reduce((s,q)=>s+q.wrong,0);
-    const acc=(cTot+wTot)?Math.round(cTot/(cTot+wTot)*100):0;
+    const {c:cTot,w:wTot,acc}=calcAcc(b.questions);
     const weak=b.questions.filter(q=>q.box<=2).length;
     const mastered=b.questions.filter(q=>q.box>=5).length;
     const starred=b.questions.filter(q=>q.starred).length;
