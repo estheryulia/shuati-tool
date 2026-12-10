@@ -1682,36 +1682,41 @@ function applyProgress(prog){
   let matched=0,missed=0,total=0;
   if(prog.items){ // v1 旧格式：仅指纹匹配
     const items=prog.items;
+    const hasProg=p=>((p.correct||0)+(p.wrong||0))>0||!!p.starred||!!p.last;
     DB.banks.forEach(b=>b.questions.forEach(q=>{
       total++;
       const p=items[qFingerprint(q)];
       if(!p){missed++;return}
-      q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
-      q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
-      q.starred=!!p.starred;q.times=p.times||[];
+      if(hasProg(p)){
+        q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
+        q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
+        q.starred=!!p.starred;q.times=p.times||[];
+      }
       matched++;
     }));
     return {matched,missed};
   }
-  // v2：先指纹，再按「题库名+序号」兜底
+  // v2：先指纹，再按「题库名+序号」兜底（仅当进度非空才套用，避免空进度覆盖已做题）
   const banks=prog.banks||{};
+  const hasProg=p=>((p.correct||0)+(p.wrong||0))>0||!!p.starred||!!p.last;
   DB.banks.forEach(b=>{
     const arr=banks[b.name]||[];
-    // 建指纹索引
     const byFp={};
     arr.forEach(p=>{byFp[p.fp]=p});
     b.questions.forEach((q,idx)=>{
       total++;
       let p=byFp[qFingerprint(q)];
-      let via='fp';
-      if(!p){ // 指纹失配 → 按序号兜底
+      if(!p){ // 指纹失配 → 按序号兜底（仅非空进度）
         const cand=arr.find(x=>x.idx===idx);
-        if(cand){p=cand;via='idx'}
+        if(cand&&hasProg(cand))p=cand;
       }
       if(!p){missed++;return}
-      q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
-      q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
-      q.starred=!!p.starred;q.times=p.times||[];
+      // 只合并「有实际进度」的字段；空进度项不覆盖已有记录
+      if(hasProg(p)){
+        q.correct=p.correct||0;q.wrong=p.wrong||0;q.box=p.box||1;
+        q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
+        q.starred=!!p.starred;q.times=p.times||[];
+      }
       matched++;
     });
   });
