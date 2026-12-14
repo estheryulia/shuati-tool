@@ -1357,7 +1357,9 @@ function parseFillAns(ans, blankCount){
 function splitRefs(s){
   s=String(s||'').trim();
   if(!s)return [];
-  // 只在「空格/空格」或「空格/」处切，避免切开 /* */ 与 "*/"
+  // 剥离题库元信息标注（如「(分值：1.5)」），避免干扰答案比对与显示
+  s=s.replace(/[（(]\s*分值\s*[：:]\s*[^）)]*[）)]\s*/g,'').trim();
+  // 只在「空格/空格」或「空格/」处切，避免切开 /* */ 与 "*\/"
   const parts=s.split(/\s+\/\s*/).map(x=>x.trim()).filter(Boolean);
   return parts.length?parts:[s];
 }
