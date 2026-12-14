@@ -1370,6 +1370,7 @@ function splitRefs(s){
 // 模糊匹配：用户输入 vs 参考答案（忽略大小写、空格、引号、末尾标点差异）
 function matchFill(user,ref){
   const base=s=>String(s||'').trim().toLowerCase()
+    .replace(/[\uFF01-\uFF5E]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)) // 全角标点/字母→半角（；→; 等）
     .replace(/['"''""]/g,'').replace(/\s+/g,'');
   // 仅当内容不只是标点时，才去掉末尾标点（答案本身可能是「;」「.」等符号）
   const norm=s=>{const b=base(s);return /^[。．.；;，,、]+$/.test(b)?b:b.replace(/[。．.；;，,、]+$/,'')};
