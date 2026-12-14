@@ -48,6 +48,7 @@
     border:1px solid var(--line);border-bottom:2px solid var(--accent);border-radius:6px;
     font-size:15px;font-family:inherit;color:var(--fg);background:var(--card)}
   .fill-inp:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(59,110,245,.15)}
+  .code-block{font-family:Consolas,Monaco,monospace;font-size:14px;font-weight:400;line-height:1.55;white-space:nowrap;overflow-x:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:4px 0 2px}
   .q.collapsed{max-height:4.8em;overflow:hidden;position:relative}
   .q.collapsed::after{content:'…';position:absolute;bottom:0;right:0;background:linear-gradient(90deg,transparent,var(--card) 40%);padding-left:20px}
   .expand-btn{color:var(--pri);font-size:13px;cursor:pointer;margin-bottom:10px;display:inline-block}
@@ -1039,6 +1040,43 @@ function renderBanks(){
 function delBank(id){if(!confirm('确定删除该题库？'))return;snapshot();DB.banks=DB.banks.filter(b=>b.id!==id);save();renderBanks();fillBankSelects()}
 window.delBank=delBank;
 
+// 把挤成一行的 C 代码美化成「一行一语句」的标准格式（只用于显示，不改题库数据/指纹）
+function prettyCCode(src){
+  if(!/#include|#define|\b\w+\s*\([^)]*\)\s*\{/.test(src))return null;
+  const m=src.match(/(#include\b|#define\b|\b\w+\s+\w+\s*\([^)]*\)\s*\{)/);
+  if(!m)return null;
+  const head=src.slice(0,m.index).trim();
+  const code=src.slice(m.index);
+  if(!/[{;]/.test(code))return null;
+  let out=[],indent=0,paren=0,inS=false,inC=false,esc=false,line='';
+  const push=s=>line+=s;
+  const nl=()=>{if(line.trim())out.push('  '.repeat(indent)+line.trimEnd());line=''};
+  for(let i=0;i<code.length;i++){
+    const ch=code[i];
+    if(esc){push(ch);esc=false;continue}
+    if(ch==='\\'){push(ch);esc=true;continue}
+    if(inS){push(ch);if(ch==='"')inS=false;continue}
+    if(inC){push(ch);if(ch==="'")inC=false;continue}
+    if(ch==='"'){inS=true;push(ch);continue}
+    if(ch==="'"){inC=true;push(ch);continue}
+    if(ch==='#'){nl();push(ch);continue}
+    if(ch==='>'){push(ch);if(/^#include/.test(line)){nl();}continue}   // #include<...> 结束换行
+    if(ch==='('){paren++;push(ch);continue}
+    if(ch===')'){paren=Math.max(0,paren-1);push(ch);continue}
+    if(ch==='{'){push('{');nl();indent++;continue}
+    if(ch==='}'){nl();indent=Math.max(0,indent-1);push('}');nl();continue}
+    if(ch===';'&&paren===0){push(';');nl();continue}
+    if(/\s/.test(ch)){if(line&&!/\s$/.test(line))push(' ');continue}
+    push(ch);
+  }
+  nl();
+  // 函数头 `int main() {` 拆成 `int main()` + `{`
+  const lines=[];out.forEach(s=>{
+    const mm=s.match(/^((?:int|void|char|float|double|long|static)\s+[^;{}]*\([^)]*\))\s*\{$/);
+    if(mm){lines.push(mm[1]);lines.push('{')}else lines.push(s);
+  });
+  return {head,code:lines.join('\n')};
+}
 function renderStem(text){
   const t=esc(text);
   if(t.length<=120)return `<div class="q">${t}</div>`;
@@ -1046,10 +1084,23 @@ function renderStem(text){
 }
 // 填空题题干：把下划线占位符（≥3个_）替换成可输入框，返回 {html, blankCount}
 function renderFillStem(text){
-  const t=esc(text);
   let idx=0;
-  const html=t.replace(/_{3,}/g,()=>`<input type="text" class="fill-inp" data-fill="${idx++}" autocomplete="off" placeholder="填答案">`);
-  const collapsed=html.length>120;
+  const repl=()=>`<input type="text" class="fill-inp" data-fill="${idx++}" autocomplete="off" placeholder="填答案">`;
+  const pc=prettyCCode(text);
+  let html;
+  if(pc){
+    // 题面文字 + 格式化后的代码（代码区保留空白与换行）
+    html=esc(pc.head).replace(/_{3,}/g,repl);
+    // 代码部分逐行 esc，行内空格转 &nbsp; 保留缩进，空位转输入框
+    const codeHtml=esc(pc.code).split('\n').map(line=>{
+      const withInput=line.replace(/_{3,}/g,repl);
+      return withInput.replace(/^(&nbsp;|\s)+/,m=>m.replace(/ /g,'&nbsp;'));
+    }).join('<br>');
+    html+=`<div class="code-block">${codeHtml}</div>`;
+  }else{
+    html=esc(text).replace(/_{3,}/g,repl);
+  }
+  const collapsed=!pc&&html.length>120;
   const body=collapsed?`<div class="q collapsed" id="stemText">${html}</div><span class="expand-btn" id="stemExpand">展开全文</span>`:`<div class="q">${html}</div>`;
   return {html:body,blankCount:idx};
 }
