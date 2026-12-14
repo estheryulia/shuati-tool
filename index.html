@@ -1360,7 +1360,11 @@ function splitRefs(s){
   // 剥离题库元信息标注（如「(分值：1.5)」），避免干扰答案比对与显示
   s=s.replace(/[（(]\s*分值\s*[：:]\s*[^）)]*[）)]\s*/g,'').trim();
   // 只在「空格/空格」或「空格/」处切，避免切开 /* */ 与 "*\/"
-  const parts=s.split(/\s+\/\s*/).map(x=>x.trim()).filter(Boolean);
+  // 分隔符：单个 | （题库用 | 分隔等价答案）和 / （带空格）；保护 || 逻辑或、/* */ 注释
+  const parts=[];
+  s.split(/(?<!\|)\|(?!\|)/).forEach(seg=>{
+    seg.split(/\s+\/\s*/).forEach(x=>{x=x.trim();if(x)parts.push(x)});
+  });
   return parts.length?parts:[s];
 }
 // 模糊匹配：用户输入 vs 参考答案（忽略大小写、空格、引号、末尾标点差异）
