@@ -144,6 +144,7 @@
       <div class="row" style="margin-top:8px">
         <button class="btn" id="loadOnlineBtn">载入 C语言题库</button>
         <button class="btn" id="loadJunliBtn">载入 军事理论题库</button>
+        <button class="btn" id="loadAiBtn">载入 人工智能题库</button>
       </div>
       <div class="small muted" style="margin-top:6px" id="loadOnlineStatus">在线拉取加密题库并自动解密导入（手机/电脑都可用，免下载文件）。</div>
     </div>
@@ -987,6 +988,7 @@ const BUILTIN_BANK_PWD='1025';       // 题库加密密码（与锁屏默认密�
 const BUILTIN_BANKS=[
   {url:'C题库.enc', name:'C语言题库'},
   {url:'军事理论题库.enc', name:'军事理论题库'},
+  {url:'人工智能题库.enc', name:'人工智能题库'},
 ];
 const LOADED_FLAG_KEY='shuati_builtin_loaded';
 let loadingOnline=false;
@@ -1013,6 +1015,7 @@ async function loadOnlineBank(bank){
 }
 $('#loadOnlineBtn').onclick=()=>loadOnlineBank(BUILTIN_BANKS[0]);
 $('#loadJunliBtn').onclick=()=>loadOnlineBank(BUILTIN_BANKS[1]);
+$('#loadAiBtn').onclick=()=>loadOnlineBank(BUILTIN_BANKS[2]);
 $('#loadAllBtn').onclick=async()=>{
   for(const b of BUILTIN_BANKS){await loadOnlineBank(b);}
 };
