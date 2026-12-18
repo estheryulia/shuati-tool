@@ -1778,20 +1778,21 @@ function applyProgress(prog){
   }
   // v2：先指纹，再按「题库名+序号」兜底（仅当进度非空才套用，避免空进度覆盖已做题）
   const banks=prog.banks||{};
-  const hasProg=p=>((p.correct||0)+(p.wrong||0))>0||!!p.starred||!!p.last;
+  // 全局指纹表：本地/线上题库名可能不同（如「C题库-带答案」vs「C语言题库」），
+  // 指纹含题干+题型+选项+答案，跨名字匹配安全；同名题库数组仅用于序号兜底。
+  const globalFp={};
+  Object.keys(banks).forEach(name=>{(banks[name]||[]).forEach(p=>{if(p&&p.fp)globalFp[p.fp]=p})});
   DB.banks.forEach(b=>{
     const arr=banks[b.name]||[];
-    const byFp={};
-    arr.forEach(p=>{byFp[p.fp]=p});
     b.questions.forEach((q,idx)=>{
       total++;
-      let p=byFp[qFingerprint(q)];
-      if(!p){ // 指纹失配 → 按序号兜底（仅非空进度）
+      const fp=qFingerprint(q);
+      let p=globalFp[fp];
+      if(!p&&arr.length){ // 指纹失配 → 仅同名题库内按序号兜底
         const cand=arr.find(x=>x.idx===idx);
         if(cand&&hasProg(cand))p=cand;
       }
       if(!p){missed++;return}
-      // 只合并「有实际进度」的字段；空进度项不覆盖已有记录
       if(hasProg(p)){
         q.correct=Math.max(num(q.correct),num(p.correct));q.wrong=Math.max(num(q.wrong),num(p.wrong));q.box=Math.max(num(q.box)||1,num(p.box)||1);
         q.nextReview=p.nextReview||Date.now();q.last=p.last||null;
