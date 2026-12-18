@@ -1777,6 +1777,7 @@ function applyProgress(prog){
     return {matched,missed};
   }
   // v2：先指纹，再按「题库名+序号」兜底（仅当进度非空才套用，避免空进度覆盖已做题）
+  const hasProg=p=>((p.correct||0)+(p.wrong||0))>0||!!p.starred||!!p.last;
   const banks=prog.banks||{};
   // 全局指纹表：本地/线上题库名可能不同（如「C题库-带答案」vs「C语言题库」），
   // 指纹含题干+题型+选项+答案，跨名字匹配安全；同名题库数组仅用于序号兜底。
