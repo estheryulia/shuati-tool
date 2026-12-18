@@ -1224,6 +1224,7 @@ function renderQuestion(){
   $('#aiBtn').onclick=()=>aiExplain(q);
   $('#starBtn').onclick=()=>{q.starred=!q.starred;save();$('#starBtn').textContent=q.starred?'★':'☆';toast(q.starred?'已收藏':'已取消收藏')};
   const expand=$('#stemExpand');if(expand)expand.onclick=()=>{$('#stemText').classList.remove('collapsed');expand.style.display='none'};
+  if(isFill){const first=$('#practiceArea .fill-inp');if(first)first.focus();}
   bindKeys(q);
 }
 function submitAnswer(){
@@ -1418,7 +1419,9 @@ function boxInterval(box){const d=[0,1,2,4,7,15];return (d[box]||15)*864e5}
 function bindKeys(q){
   document.onkeydown=e=>{
     if(!P||$('#view-practice').classList.contains('hidden'))return;
-    if(e.target.matches('input,textarea,select'))return;
+    // 填空输入框内允许 Enter：第一次提交，第二次下一题；其它输入控件仍不拦截
+    const inField=e.target.matches('input,textarea,select');
+    if(inField&&!(e.target.classList.contains('fill-inp')&&e.key==='Enter'))return;
     const area=$('#practiceArea');
     if(/^[1-9]$/.test(e.key)){
       const idx=parseInt(e.key)-1;
