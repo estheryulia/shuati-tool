@@ -39,6 +39,8 @@
     border:1px solid var(--line);border-radius:9px;padding:9px;font-size:14px;font-family:inherit}
   textarea{min-height:160px;resize:vertical}
   label{font-size:13px;color:var(--muted);display:block;margin:10px 0 4px}
+  .wrong-ans{margin-top:6px;padding:6px 8px;background:var(--bg);border-radius:6px;font-size:13px}
+  .wrong-ans-item{white-space:nowrap}
   .wrong-group{margin:10px 0}
   .wrong-group-h{display:flex;justify-content:space-between;align-items:center;font-weight:700;padding:8px 10px;background:var(--bg);border-left:3px solid var(--accent);border-radius:6px;margin-bottom:6px}
   .bank{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);
@@ -1522,6 +1524,15 @@ function wrongScope(){
   const sel=$('#wrongBank');
   return sel?sel.value:'all';
 }
+function fillAnswerHtml(q){
+  if(!isFillType(q))return '';
+  const bc=(q.stem.match(/_{3,}/g)||[]).length;
+  const blanks=parseFillAns(q.ans,bc);
+  if(!blanks.length)return '';
+  return '<div class="wrong-ans"><b>参考答案：</b>'+blanks.map((refs,i)=>
+    '<span class="wrong-ans-item">'+(i+1)+'. '+esc(refs[0]||'—')+
+    (refs.length>1?' <span class="muted">（或 '+refs.slice(1).map(x=>esc(x)).join(' / ')+'）</span>':'')+'</span>').join('　')+'</div>';
+}
 function collectWrong(scope){
   const out=[];
   DB.banks.forEach(b=>{
@@ -1563,7 +1574,7 @@ function renderWrongBook(){
         return `<div class="card" style="margin:8px 0;padding:10px 12px">
           <div class="small muted">${i+1}. 【${typeLabel}】${q.section?' · '+esc(q.section):''} · 错 ${q.wrong} 次</div>
           <div style="margin:6px 0;font-weight:600;white-space:pre-wrap">${esc(q.stem)}</div>
-          ${opts}${exp}
+          ${opts}${fillAnswerHtml(q)}${exp}
         </div>`;
       }).join('')+'</div>';
   }).join('');
@@ -1739,6 +1750,7 @@ function exportWrong(){
     +'.stem{font-weight:600;margin-bottom:8px;white-space:pre-wrap}'
     +'.opt{margin:3px 0}.ok{color:#16a34a;font-weight:700}'
     +'.exp{margin-top:8px;color:#374151;background:#f4f6fb;padding:8px;border-radius:8px}'
+    +'.wrong-ans{margin-top:8px;color:#374151;background:#f4f6fb;padding:8px;border-radius:8px;font-size:13px}'
     +'.btn{margin:10px 0;padding:8px 14px;border:none;border-radius:8px;background:#3b6ef5;color:#fff;cursor:pointer;font-size:14px}'
     +'@media print{.btn{display:none}}</style></head><body>';
   h+='<button class="btn" onclick="window.print()">打印 / 另存为 PDF</button>';
@@ -1747,7 +1759,7 @@ function exportWrong(){
     let opts=q.options.map(o=>{const c=q.ans.includes(o.k);return '<div class="opt'+(c?' ok':'')+'">'+(c?'✅ ':'　　')+o.k+'. '+esc(o.t)+'</div>'}).join('');
     let exp=q.explanation?'<div class="exp">📖 '+esc(q.explanation)+'</div>':'';
     h+='<div class="q"><div class="meta">'+esc(w.bank)+(q.section?' · '+esc(q.section):'')+'</div>'
-      +'<div class="stem">'+(i+1)+'. '+esc(q.stem)+'</div>'+opts+exp+'</div>';
+      +'<div class="stem">'+(i+1)+'. '+esc(q.stem)+'</div>'+opts+fillAnswerHtml(q)+exp+'</div>';
   });
   h+='</body></html>';
   const w=window.open('','_blank');
