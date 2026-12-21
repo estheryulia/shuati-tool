@@ -1842,18 +1842,16 @@ $('#importBackupBtn').onclick=()=>$('#backupFile').click();
 $('#backupFile').onchange=e=>{if(e.target.files[0])importBackup(e.target.files[0]);e.target.value=''};
 
 /* ---------- 做题进度存档（改题不丢进度） ---------- */
-function collectProgress(){
+function collectProgress(compact){
   const prog={version:2,exported:Date.now(),banks:{}};
   DB.banks.forEach(b=>{
     const arr=[];
     b.questions.forEach((q,idx)=>{
-      const fp=qFingerprint(q);
-      arr.push({
-        fp:fp, idx:idx,
-        bank:b.name,section:q.section||'',type:q.type,stem:q.stem,
+      const o={fp:qFingerprint(q),idx:idx,
         correct:q.correct||0,wrong:q.wrong||0,box:q.box||1,
-        nextReview:q.nextReview||0,last:q.last||null,starred:!!q.starred,times:q.times||[]
-      });
+        nextReview:q.nextReview||0,last:q.last||null,starred:!!q.starred};
+      if(!compact){o.bank=b.name;o.section=q.section||'';o.type=q.type;o.stem=q.stem;o.times=q.times||[]}
+      arr.push(o);
     });
     prog.banks[b.name]=arr;
   });
@@ -1946,18 +1944,26 @@ function fallbackCopy(text){
   return ok;
 }
 $('#copyProgBtn').onclick=async()=>{
-  const prog=collectProgress();
+  const prog=collectProgress(true); // 精简：不含题干，体积缩小90%，避免QQ/微信文本被截断
   const txt=JSON.stringify(prog);
   const ta=$('#progText');if(ta)ta.value=txt;
   const ok=await copyText(txt);
-  if(ok){$('#progStatus').textContent='已复制 '+Object.values(prog.banks).reduce((s,a)=>s+a.length,0)+' 题进度文本，粘贴给好友即可';toast('进度文本已复制')}
-  else{ta&&ta.select();$('#progStatus').textContent='自动复制失败，请长按下方文本框全选复制';toast('请手动全选复制')}
+  const n=Object.values(prog.banks).reduce((s,a)=>s+a.length,0);
+  if(ok){$('#progStatus').textContent='已复制 '+n+' 题进度（'+txt.length+' 字符），粘贴给好友即可';toast('进度文本已复制')}
+  else{ta&&ta.select();$('#progStatus').textContent='自动复制失败，请长按下方文本框全选复制（'+txt.length+'字符）';toast('请手动全选复制')}
 };
 $('#pasteImportBtn').onclick=()=>{
-  const ta=$('#progText');const v=(ta&&ta.value||'').trim();
+  const ta=$('#progText');let v=(ta&&ta.value||'').trim();
   if(!v){toast('请先粘贴进度文本');return}
-  try{importProgressObj(JSON.parse(v))}catch(e){toast('进度文本无效')}
+  // 容错：去掉可能混入的首尾引号/代码块标记/BOM
+  v=v.replace(/^\uFEFF/,'').replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
+  if((v[0]==='"'&&v[v.length-1]==='"')||(v[0]==="'"&&v[v.length-1]==="'")){
+    try{v=JSON.parse(v)}catch(e){}
+  }
+  try{importProgressObj(JSON.parse(v))}
+  catch(e){toast('进度文本无效（'+(v.length>100000?'文本过长可能被截断':'格式错误')+'）')}
 };
+
 $('#exportProgBtn').onclick=exportProgress;
 $('#importProgBtn').onclick=()=>$('#progFile').click();
 $('#progFile').onchange=e=>{if(e.target.files[0])importProgress(e.target.files[0]);e.target.value=''};
