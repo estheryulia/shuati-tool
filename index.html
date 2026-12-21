@@ -351,6 +351,12 @@ D. string
         <button class="btn ghost sm" id="importProgBtn">导入进度</button>
         <input type="file" id="progFile" accept=".json" style="display:none">
       </div>
+      <div class="small muted" style="margin-top:6px">QQ/微信内置浏览器下载不了文件？用下面「复制/粘贴进度文本」：复制后发给好友，或粘贴到另一台设备导入，无需文件。</div>
+      <div class="row" style="margin-top:6px">
+        <button class="btn ghost sm" id="copyProgBtn">复制进度文本</button>
+        <button class="btn ghost sm" id="pasteImportBtn">粘贴文本导入进度</button>
+      </div>
+      <textarea id="progText" rows="3" placeholder="点「复制进度文本」后这里会显示内容；也可把收到的进度文本粘贴到这里，再点「粘贴文本导入进度」" style="margin-top:6px;width:100%;font-size:12px"></textarea>
       <div class="small muted" style="margin-top:6px" id="progStatus"></div>
     </div>
     <div class="card">
@@ -1909,21 +1915,53 @@ function applyProgress(prog){
   });
   return {matched,missed};
 }
+function importProgressObj(prog){
+  if(!prog||(typeof prog.items!=='object'&&typeof prog.banks!=='object'))throw 0;
+  const r2=applyProgress(prog);
+  save();renderBanks();fillBankSelects();renderReviewBoxes();renderWrongBook();
+  const el=$('#progStatus');
+  el.textContent='已恢复 '+r2.matched+' 题进度'+(r2.missed?('，'+r2.missed+' 题未匹配'):'');
+  toast('进度已导入');
+}
 function importProgress(file){
   const r=new FileReader();r.onload=()=>{try{
-    const prog=JSON.parse(r.result);
-    if(!prog||(typeof prog.items!=='object'&&typeof prog.banks!=='object'))throw 0;
-    const r2=applyProgress(prog);
-    save();renderBanks();fillBankSelects();renderReviewBoxes();renderWrongBook();
-    const el=$('#progStatus');
-    el.textContent='已恢复 '+r2.matched+' 题进度'+(r2.missed?('，'+r2.missed+' 题未匹配'):'');
-    toast('进度已导入');
+    importProgressObj(JSON.parse(r.result));
   }catch(e){toast('进度文件无效')}};
   r.readAsText(file);
 }
+// 复制进度文本（QQ/微信等内置浏览器下载不了文件时使用）
+function copyText(text){
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    return navigator.clipboard.writeText(text).then(()=>true).catch(()=>fallbackCopy(text));
+  }
+  return Promise.resolve(fallbackCopy(text));
+}
+function fallbackCopy(text){
+  const ta=$('#progText')||document.createElement('textarea');
+  ta.value=text;ta.style.position='fixed';ta.style.left='-9999px';
+  if(!ta.parentNode)document.body.appendChild(ta);
+  ta.focus();ta.select();ta.setSelectionRange(0,ta.value.length);
+  let ok=false;try{ok=document.execCommand('copy')}catch(e){}
+  if(!ta.id&&ta.parentNode)ta.parentNode.removeChild(ta);
+  return ok;
+}
+$('#copyProgBtn').onclick=async()=>{
+  const prog=collectProgress();
+  const txt=JSON.stringify(prog);
+  const ta=$('#progText');if(ta)ta.value=txt;
+  const ok=await copyText(txt);
+  if(ok){$('#progStatus').textContent='已复制 '+Object.values(prog.banks).reduce((s,a)=>s+a.length,0)+' 题进度文本，粘贴给好友即可';toast('进度文本已复制')}
+  else{ta&&ta.select();$('#progStatus').textContent='自动复制失败，请长按下方文本框全选复制';toast('请手动全选复制')}
+};
+$('#pasteImportBtn').onclick=()=>{
+  const ta=$('#progText');const v=(ta&&ta.value||'').trim();
+  if(!v){toast('请先粘贴进度文本');return}
+  try{importProgressObj(JSON.parse(v))}catch(e){toast('进度文本无效')}
+};
 $('#exportProgBtn').onclick=exportProgress;
 $('#importProgBtn').onclick=()=>$('#progFile').click();
 $('#progFile').onchange=e=>{if(e.target.files[0])importProgress(e.target.files[0]);e.target.value=''};
+
 
 /* ---------- 自动备份（误删可回滚） ---------- */
 const BACKUP_KEY='shuati_backups';
