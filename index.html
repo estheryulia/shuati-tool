@@ -351,7 +351,7 @@ D. string
         <button class="btn ghost sm" id="importProgBtn">导入进度</button>
         <input type="file" id="progFile" accept=".json" style="display:none">
       </div>
-      <div class="small muted" style="margin-top:6px">QQ/微信内置浏览器下载不了文件？用下面「复制/粘贴进度文本」：复制后发给好友，或粘贴到另一台设备导入，无需文件。</div>
+      <div class="small muted" style="margin-top:6px">QQ/微信内置浏览器下载不了文件？点「复制进度文本」生成紧凑码（几千字符，几千题也能发），整段发给好友；对方粘贴到下面文本框，点「粘贴文本导入进度」即可。务必整段复制，不要截断。</div>
       <div class="row" style="margin-top:6px">
         <button class="btn ghost sm" id="copyProgBtn">复制进度文本</button>
         <button class="btn ghost sm" id="pasteImportBtn">粘贴文本导入进度</button>
@@ -1857,6 +1857,57 @@ function collectProgress(compact){
   });
   return prog;
 }
+// ===== 紧凑进度码（超长进度用：每题12bit，2500题约5KB，QQ/微信可直接发）=====
+function pack12(vals){
+  let buf=0,cnt=0,bytes=[];
+  vals.forEach(v=>{for(let i=11;i>=0;i--){buf=(buf<<1)|((v>>i)&1);if(++cnt===8){bytes.push(buf&255);buf=0;cnt=0}}});
+  if(cnt)bytes.push((buf<<(8-cnt))&255);
+  let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.slice(i,i+8192));
+  return btoa(s);
+}
+function unpack12(b64,n){
+  const s=atob(b64),out=[];let pos=0;
+  const rd=k=>{let v=0;for(let j=0;j<k;j++){v=(v<<1)|((s.charCodeAt(pos>>3)>>(7-(pos&7)))&1);pos++}return v};
+  for(let i=0;i<n;i++)out.push([rd(4),rd(4),rd(3),rd(1)]); // [correct,wrong,box-1,starred]
+  return out;
+}
+// 生成紧凑码：SP1|<json>，json.b=[{n:题库名,c:题数,d:base64(每题12bit)}]
+function packProgress(){
+  const banks=[];
+  DB.banks.forEach(b=>{
+    const vals=[];
+    b.questions.forEach(q=>{
+      const c=Math.min(15,q.correct||0),w=Math.min(15,q.wrong||0);
+      const bx=Math.min(7,Math.max(1,q.box||1))-1,st=q.starred?1:0;
+      vals.push((c<<8)|(w<<4)|(bx<<1)|st); // 12bit
+    });
+    banks.push({n:b.name,c:b.questions.length,d:pack12(vals)});
+  });
+  return 'SP1|'+JSON.stringify({b:banks});
+}
+// 紧凑码还原成 v2 进度对象（按序号定位，用本地题库生成指纹）
+function unpackProgress(text){
+  const body=text.slice(text.indexOf('|')+1);
+  const data=JSON.parse(body);
+  if(!data||!Array.isArray(data.b))throw new Error('bad');
+  const prog={version:2,banks:{}};
+  let matchedBanks=0;
+  data.b.forEach(bank=>{
+    // 找本地对应题库：优先同名，否则按题数
+    let local=DB.banks.find(b=>b.name===bank.n);
+    if(!local||local.questions.length!==bank.c)local=DB.banks.find(b=>b.questions.length===bank.c);
+    if(!local||local.questions.length!==bank.c)return; // 题库不匹配，跳过
+    const recs=unpack12(bank.d,bank.c);
+    prog.banks[local.name]=local.questions.map((q,i)=>{
+      const r=recs[i];
+      return {fp:qFingerprint(q),idx:i,correct:r[0],wrong:r[1],box:r[2]+1,
+        nextReview:0,last:0,starred:!!r[3]};
+    });
+    matchedBanks++;
+  });
+  if(!matchedBanks)throw new Error('no-bank');
+  return prog;
+}
 function exportProgress(){
   const prog=collectProgress();
   const n=Object.values(prog.banks).reduce((s,a)=>s+a.length,0);
@@ -1944,24 +1995,24 @@ function fallbackCopy(text){
   return ok;
 }
 $('#copyProgBtn').onclick=async()=>{
-  const prog=collectProgress(true); // 精简：不含题干，体积缩小90%，避免QQ/微信文本被截断
-  const txt=JSON.stringify(prog);
+  const txt=packProgress(); // 紧凑码：每题12bit，2500题约5KB
   const ta=$('#progText');if(ta)ta.value=txt;
   const ok=await copyText(txt);
-  const n=Object.values(prog.banks).reduce((s,a)=>s+a.length,0);
-  if(ok){$('#progStatus').textContent='已复制 '+n+' 题进度（'+txt.length+' 字符），粘贴给好友即可';toast('进度文本已复制')}
-  else{ta&&ta.select();$('#progStatus').textContent='自动复制失败，请长按下方文本框全选复制（'+txt.length+'字符）';toast('请手动全选复制')}
+  const n=DB.banks.reduce((s,b)=>s+b.questions.length,0);
+  if(ok){$('#progStatus').textContent='已复制 '+n+' 题进度（紧凑码 '+txt.length+' 字符），直接粘贴发给好友';toast('进度已复制')}
+  else{ta&&ta.select();$('#progStatus').textContent='请长按下方文本框全选复制（'+txt.length+'字符）';toast('请手动全选复制')}
 };
 $('#pasteImportBtn').onclick=()=>{
   const ta=$('#progText');let v=(ta&&ta.value||'').trim();
   if(!v){toast('请先粘贴进度文本');return}
-  // 容错：去掉可能混入的首尾引号/代码块标记/BOM
   v=v.replace(/^\uFEFF/,'').replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
-  if((v[0]==='"'&&v[v.length-1]==='"')||(v[0]==="'"&&v[v.length-1]==="'")){
-    try{v=JSON.parse(v)}catch(e){}
-  }
-  try{importProgressObj(JSON.parse(v))}
-  catch(e){toast('进度文本无效（'+(v.length>100000?'文本过长可能被截断':'格式错误')+'）')}
+  try{
+    if(v.indexOf('SP1|')===0){importProgressObj(unpackProgress(v))}
+    else{
+      if((v[0]==='"'&&v[v.length-1]==='"')||(v[0]==="'"&&v[v.length-1]==="'")){try{v=JSON.parse(v)}catch(e){}}
+      importProgressObj(JSON.parse(v));
+    }
+  }catch(e){toast('进度文本无效（'+v.length+'字符，请确认完整复制）')}
 };
 
 $('#exportProgBtn').onclick=exportProgress;
