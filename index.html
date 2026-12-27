@@ -922,11 +922,29 @@ function importText(name,text,ext,examMode){
   qs=qs.filter(q=>{const k=dedupKey(q);if(!norm(q.stem)||seen.has(k))return false;seen.add(k);return true;});
   const dup=before-qs.length;
   if(!qs.length){toast('全部为重复题，未导入');return}
-  DB.banks.push({id:uid(),name:name||('题库'+DB.banks.length),questions:qs,created:Date.now()});
-  let msg='已导入 '+qs.length+' 题';
-  if(dup)msg+='，去重 '+dup+' 题';
-  if(examMode&&drops.length)msg+='（智能解析跳过 '+drops.length+' 题：填空/论述/无答案）';
-  save();renderBanks();toast(msg);
+  const bname=name||('题库'+DB.banks.length);
+  const same=DB.banks.filter(b=>b.name===bname);
+  let msg;
+  if(same.length){
+    // 同名合并：新题追加到已有题库，不新建；若已存在多个同名库则一并归并去重
+    const main=same[0];
+    const mseen=new Set(main.questions.map(dedupKey));
+    let merged=0;
+    for(const b of same.slice(1))for(const q of b.questions){const k=dedupKey(q);if(!mseen.has(k)){mseen.add(k);main.questions.push(q);merged++}}
+    let added=0;
+    for(const q of qs){const k=dedupKey(q);if(!mseen.has(k)){mseen.add(k);main.questions.push(q);added++}}
+    if(same.length>1){const ids=new Set(same.slice(1).map(b=>b.id));DB.banks=DB.banks.filter(b=>!ids.has(b.id))}
+    msg='已合并到「'+bname+'」：新增 '+added+' 题';
+    if(merged)msg+='，归并同名库 '+merged+' 题';
+    if(dup)msg+='，去重 '+dup+' 题';
+    if(examMode&&drops.length)msg+='（智能解析跳过 '+drops.length+' 题：填空/论述/无答案）';
+  }else{
+    DB.banks.push({id:uid(),name:bname,questions:qs,created:Date.now()});
+    msg='已导入 '+qs.length+' 题';
+    if(dup)msg+='，去重 '+dup+' 题';
+    if(examMode&&drops.length)msg+='（智能解析跳过 '+drops.length+' 题：填空/论述/无答案）';
+  }
+  save();renderBanks();fillBankSelects();toast(msg);
 }
 $('#importBtn').onclick=()=>{
   const name=$('#bankName').value.trim();const txt=$('#pasteArea').value;
