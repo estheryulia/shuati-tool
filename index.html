@@ -1260,7 +1260,6 @@ function renderQuestion(){
   const isFill=isFillType(q);
   const fillStem=isFill?renderFillStem(q.stem):null;
   let optsHtml=q.options.map(o=>`<div class="opt" data-k="${o.k}"><span class="k">${o.k}</span><span>${esc(o.t)}</span></div>`).join('');
-  const multiHint=q.type==='multiple'?`<div class="small muted" id="multiHint" style="margin-bottom:6px">多选题 · 已选 0/${q.ans.length} 项</div>`:'';
   const typeLabel=typeLabelOf(q);
   area.innerHTML=`<div class="card">
     <div class="progress-top"><span>${q.section?('【'+esc(q.section)+'】'):''} ${P.idx+1}/${total}</span>
@@ -1268,7 +1267,6 @@ function renderQuestion(){
     <div class="bar"><i style="width:${(P.idx/total)*100}%"></i></div>
     <div class="qnav" id="qnav">${nav}</div>
     ${isFill?fillStem.html:renderStem(q.stem)}
-    ${multiHint}
     <div id="opts">${isFill?'':optsHtml}</div>
     <div class="row" style="margin-top:10px">
       <button class="btn" id="submitQ">${isFill?'提交答案':(P.idx===total-1?'提交并看结果':'提交')}</button>
@@ -1287,15 +1285,9 @@ function renderQuestion(){
     if(area.dataset.locked)return;
     if(isFill)return;
     const k=el.dataset.k;
-    if(q.type==='multiple'){el.classList.toggle('sel');updateMultiHint(q);}
+    if(q.type==='multiple'){el.classList.toggle('sel');}
     else{$$('#opts .opt').forEach(x=>x.classList.remove('sel'));el.classList.add('sel');}
   });
-  function updateMultiHint(q){
-    const hint=$('#multiHint');if(!hint)return;
-    const n=$$('#opts .opt.sel').length;
-    hint.textContent='多选题 · 已选 '+n+'/'+q.ans.length+' 项';
-    hint.style.color=n===q.ans.length?'var(--ok)':'var(--muted)';
-  }
   $$('#qnav .qn').forEach(el=>el.onclick=()=>{
     const t=P.orig[parseInt(el.dataset.i)];
     const ti=P.qs.indexOf(t);
