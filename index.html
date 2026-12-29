@@ -160,6 +160,10 @@
         <button class="btn" id="loadJunliBtn">载入 军事理论题库</button>
         <button class="btn" id="loadAiBtn">载入 人工智能题库</button>
       </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn sm" id="updateBuiltinBtn">🔄 更新内置题库（保留做题进度）</button>
+        <span class="small muted">已导入过旧版题库？点这个直接换新，做题进度自动保留</span>
+      </div>
       <div class="small muted" style="margin-top:6px" id="loadOnlineStatus">在线拉取加密题库并自动解密导入（手机/电脑都可用，免下载文件）。</div>
     </div>
     <div class="card">
@@ -1062,6 +1066,76 @@ $('#loadAllBtn').onclick=async()=>{
   for(const b of BUILTIN_BANKS){await loadOnlineBank(b);}
 };
 // 解锁后：若题库为空且首次使用，自动拉取全部内置题库
+/* ---------- 一键更新内置题库（替换同名旧库，按指纹保留做题进度） ---------- */
+function looseFp(q){
+  // 题干汉字骨架+汉字总数：公式补全/排版修正只动数字符号时仍能对上进度
+  const h=(norm(q.stem).match(/[\u4e00-\u9fa5]/g)||[]).join('');
+  return h.slice(0,26)+'#'+h.length+'||'+q.type+'||'+(q.options||[]).map(o=>o.k).join('');
+}
+async function fetchBuiltinQs(bank){
+  const resp=await fetch(bank.url,{cache:'no-store'});
+  if(!resp.ok)throw new Error('下载失败 HTTP '+resp.status);
+  const b64=(await resp.text()).trim();
+  if(!b64)throw new Error('题库文件为空');
+  const plain=await decryptEnc(b64,BUILTIN_BANK_PWD);
+  const qs=parseTXT(plain);
+  if(!qs.length)throw new Error('解密后解析不出题目');
+  return qs;
+}
+function applyBuiltinUpdate(bank,newQs){
+  const olds=DB.banks.filter(b=>b.name===bank.name);
+  const oldFlat=olds.flatMap(b=>b.questions);
+  const exact={},loose={};
+  const hasProg=q=>((q.correct||0)+(q.wrong||0))>0||!!q.starred||!!q.last;
+  const progOf=q=>({correct:q.correct||0,wrong:q.wrong||0,box:q.box||1,
+    nextReview:q.nextReview||Date.now(),last:q.last||null,starred:!!q.starred,times:q.times||[]});
+  oldFlat.forEach(q=>{
+    if(!hasProg(q))return;
+    const p=progOf(q);
+    exact[qFingerprint(q)]=p;
+    const lk=looseFp(q);(loose[lk]=loose[lk]||[]).push(p);
+  });
+  const sameLen=oldFlat.length===newQs.length;
+  let kept=0;
+  newQs.forEach((q,idx)=>{
+    let p=exact[qFingerprint(q)];
+    if(!p){const arr=loose[looseFp(q)];if(arr&&arr.length)p=arr.shift()}
+    if(!p&&sameLen){ // 题数未变且公式大改导致指纹/骨架都失配时，按同序号+同题型兜底
+      const o=oldFlat[idx];
+      if(o&&hasProg(o)&&o.type===q.type&&(o.options||[]).length===(q.options||[]).length)p=progOf(o);
+    }
+    if(p){Object.assign(q,p);kept++}
+  });
+  const keepId=olds.length?olds[0].id:uid();
+  DB.banks=DB.banks.filter(b=>b.name!==bank.name);
+  DB.banks.push({id:keepId,name:bank.name,questions:newQs,created:Date.now()});
+  return {total:newQs.length,kept};
+}
+$('#updateBuiltinBtn').onclick=async()=>{
+  if(loadingOnline){toast('正在处理，请稍候');return}
+  const st=$('#loadOnlineStatus');
+  if(!confirm('用最新版内置题库替换本地同名旧题库？\n做题进度会按题目自动保留，替换前会自动留备份可回滚。'))return;
+  loadingOnline=true;
+  try{
+    st.textContent='正在拉取并解密最新版内置题库…';
+    const fresh=[];
+    for(const b of BUILTIN_BANKS)fresh.push({bank:b,qs:await fetchBuiltinQs(b)});
+    snapshot();
+    const parts=[];
+    for(const {bank,qs} of fresh){
+      st.textContent='正在更新「'+bank.name+'」并保留进度…';
+      const r=applyBuiltinUpdate(bank,qs);
+      parts.push(bank.name+' '+r.total+'题（进度保留 '+r.kept+'）');
+    }
+    save();renderBanks();fillBankSelects();
+    st.textContent='已更新：'+parts.join('；')+'。做题进度已按题目保留。';
+    toast('内置题库已更新，进度已保留');
+  }catch(err){
+    st.textContent='更新失败：'+(err&&err.message||err)+'。若题库受影响可在「设置 → 自动备份」恢复。';
+    toast('更新失败');
+  }finally{loadingOnline=false}
+};
+
 function autoLoadOnUnlock(){
   try{
     if(DB.banks.length>0)return;
