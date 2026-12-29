@@ -48,6 +48,16 @@
   .bank .meta{font-size:13px;color:var(--muted)}
   .pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--line);color:var(--text);margin-right:6px}
   .q{font-size:17px;font-weight:600;margin-bottom:12px;white-space:pre-wrap}
+  .mfrac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1.05;margin:0 2px}
+  .mfrac .num{border-bottom:1px solid currentColor;padding:0 3px 1px}
+  .mfrac .den{padding:1px 3px 0}
+  .mfrac sup,.m-rad sup{font-size:.7em}
+  .m-rad{display:inline-flex;align-items:stretch;vertical-align:middle;margin:0 1px}
+  .m-rad i{font-style:normal;font-size:1.12em;transform:scaleX(.85)}
+  .m-rad .bar{border-top:1px solid currentColor;padding:0 2px;margin-left:-1px;display:inline-flex;align-items:center}
+  .m-sum{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 3px}
+  .m-sum .lim{font-size:.7em}
+  sup{font-size:.72em;vertical-align:super;line-height:0}
   .fill-inp{display:inline-block;width:120px;min-width:60px;padding:6px 10px;margin:0 2px;
     border:1px solid var(--line);border-bottom:2px solid var(--accent);border-radius:6px;
     font-size:15px;font-family:inherit;color:var(--fg);background:var(--card)}
@@ -1162,9 +1172,28 @@ function postLines(lines){
   }
   return out;
 }
+// 把题干里的数学式子渲染成卷子样式（分数线、根号横线、上下标、求和上下限）
+const SUP_MAP={'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','ⁿ':'n','ⁱ':'i','⁺':'+'};
+function mathHtml(text){
+  // 只美化自然语言题干里的公式，C 代码部分保持原样，避免把 a/b 之类渲染成分数
+  const cm=text.match(/(#include\b|#define\b|\b\w+\s+\w+\s*\([^)]*\)\s*\{)/);
+  const cut=cm?cm.index:text.length;
+  const tail=esc(text.slice(cut));
+  let t=esc(text.slice(0,cut));
+  t=t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿⁱ⁺]+/g,m=>'<sup>'+[...m].map(c=>SUP_MAP[c]||c).join('')+'</sup>');
+  t=t.replace(/\^\(([^()]*)\)/g,'<sup>$1</sup>');
+  t=t.replace(/\^([A-Za-z0-9])/g,'<sup>$1</sup>');
+  t=t.replace(/∑\(([^)]*)~([^)]*)\)/g,(m,lo,hi)=>'<span class="m-sum"><span class="lim">'+hi+'</span>∑<span class="lim">'+lo+'</span></span>');
+  t=t.replace(/√\|([^|]*)\|/g,'<span class="m-rad"><i>√</i><span class="bar">$1</span></span>');
+  t=t.replace(/([√∛])\(([^()]*)\)/g,'<span class="m-rad"><i>$1</i><span class="bar">$2</span></span>');
+  const atom='(?:<sup>[^<]*</sup>|\\([^/()]*\\)|\\[[^/\\[\\]]*\\]|[0-9A-Za-zπ!·×−+])';
+  const tok=atom+'+';
+  t=t.replace(new RegExp('('+tok+')/('+tok+')','g'),(m,n,d)=>'<span class="mfrac"><span class="num">'+n+'</span><span class="den">'+d+'</span></span>');
+  return t+tail;
+}
 function renderStem(text){
-  const t=esc(text);
-  if(t.length<=120)return `<div class="q">${t}</div>`;
+  const t=mathHtml(text);
+  if(text.length<=120)return `<div class="q">${t}</div>`;
   return `<div class="q collapsed" id="stemText">${t}</div><span class="expand-btn" id="stemExpand">展开全文</span>`;
 }
 // 填空题题干：把下划线占位符（≥3个_）替换成可输入框，返回 {html, blankCount}
@@ -1175,7 +1204,7 @@ function renderFillStem(text){
   let html;
   if(pc){
     // 题面文字 + 格式化后的代码（代码区保留空白与换行）
-    html=esc(pc.head).replace(/_{3,}/g,repl);
+    html=mathHtml(pc.head).replace(/_{3,}/g,repl);
     // 代码部分逐行 esc，行内空格转 &nbsp; 保留缩进，空位转输入框
     const codeHtml=esc(pc.code).split('\n').map(line=>{
       const withInput=line.replace(/_{3,}/g,repl);
@@ -1183,7 +1212,7 @@ function renderFillStem(text){
     }).join('<br>');
     html+=`<div class="code-block">${codeHtml}</div>`;
   }else{
-    html=esc(text).replace(/_{3,}/g,repl);
+    html=mathHtml(text).replace(/_{3,}/g,repl);
   }
   const collapsed=!pc&&html.length>120;
   const body=collapsed?`<div class="q collapsed" id="stemText">${html}</div><span class="expand-btn" id="stemExpand">展开全文</span>`:`<div class="q">${html}</div>`;
@@ -1639,7 +1668,7 @@ function renderWrongBook(){
         const exp=q.explanation?`<div class="exp" style="margin-top:6px">📖 ${esc(q.explanation)}</div>`:'';
         return `<div class="card" style="margin:8px 0;padding:10px 12px">
           <div class="small muted">${i+1}. 【${typeLabel}】${q.section?' · '+esc(q.section):''} · 错 ${q.wrong} 次</div>
-          <div style="margin:6px 0;font-weight:600;white-space:pre-wrap">${esc(q.stem)}</div>
+          <div style="margin:6px 0;font-weight:600;white-space:pre-wrap">${mathHtml(q.stem)}</div>
           ${opts}${fillAnswerHtml(q)}${exp}
         </div>`;
       }).join('')+'</div>';
@@ -1818,6 +1847,13 @@ function exportWrong(){
     +'.exp{margin-top:8px;color:#374151;background:#f4f6fb;padding:8px;border-radius:8px}'
     +'.wrong-ans{margin-top:8px;color:#374151;background:#f4f6fb;padding:8px;border-radius:8px;font-size:13px}'
     +'.btn{margin:10px 0;padding:8px 14px;border:none;border-radius:8px;background:#3b6ef5;color:#fff;cursor:pointer;font-size:14px}'
+    +'.mfrac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1.05;margin:0 2px}'
+    +'.mfrac .num{border-bottom:1px solid currentColor;padding:0 3px 1px}.mfrac .den{padding:1px 3px 0}'
+    +'.m-rad{display:inline-flex;align-items:stretch;vertical-align:middle;margin:0 1px}'
+    +'.m-rad i{font-style:normal;font-size:1.12em;transform:scaleX(.85)}'
+    +'.m-rad .bar{border-top:1px solid currentColor;padding:0 2px;margin-left:-1px;display:inline-flex;align-items:center}'
+    +'.m-sum{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 3px}.m-sum .lim{font-size:.7em}'
+    +'sup{font-size:.72em;vertical-align:super;line-height:0}'
     +'@media print{.btn{display:none}}</style></head><body>';
   h+='<button class="btn" onclick="window.print()">打印 / 另存为 PDF</button>';
   h+='<h1>错题本（共 '+wrong.length+' 题）</h1>';
@@ -1825,7 +1861,7 @@ function exportWrong(){
     let opts=q.options.map(o=>{const c=q.ans.includes(o.k);return '<div class="opt'+(c?' ok':'')+'">'+(c?'✅ ':'　　')+o.k+'. '+esc(o.t)+'</div>'}).join('');
     let exp=q.explanation?'<div class="exp">📖 '+esc(q.explanation)+'</div>':'';
     h+='<div class="q"><div class="meta">'+esc(w.bank)+(q.section?' · '+esc(q.section):'')+'</div>'
-      +'<div class="stem">'+(i+1)+'. '+esc(q.stem)+'</div>'+opts+fillAnswerHtml(q)+exp+'</div>';
+      +'<div class="stem">'+(i+1)+'. '+mathHtml(q.stem)+'</div>'+opts+fillAnswerHtml(q)+exp+'</div>';
   });
   h+='</body></html>';
   const w=window.open('','_blank');
