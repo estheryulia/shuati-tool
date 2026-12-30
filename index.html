@@ -1156,9 +1156,23 @@ function renderBanks(){
     return `<div class="bank"><div><b>${esc(b.name)}</b><div class="meta">${b.questions.length} 题 · 已练 ${done} · 答对 ${c} / 答错 ${w} · 正确率 ${acc}%</div></div>
     <div class="row"><button class="btn sm" onclick="goPractice('${b.id}')">练习</button>
     <button class="btn sm ghost" onclick="goReview('${b.id}')">复习</button>
+    <button class="btn sm ghost" onclick="resetBankProg('${b.id}')">清零进度</button>
     <button class="btn sm ghost" onclick="openBankEditor('${b.id}')">编辑</button>
     <button class="btn sm danger" onclick="delBank('${b.id}')">删除</button></div></div>`}).join('');
 }
+function resetBankProg(id){
+  const b=DB.banks.find(x=>x.id===id);if(!b)return;
+  const done=b.questions.filter(q=>num(q.correct)+num(q.wrong)>0||q.starred||q.last||(q.times&&q.times.length)).length;
+  if(!confirm('确定清零「'+b.name+'」的 '+done+' 题做题进度？\n对错次数、复习盒、收藏、错题记录都会归零（题目不删），操作前自动留快照。'))return;
+  snapshot();
+  const now=Date.now();
+  for(const q of b.questions){q.box=1;q.nextReview=now;q.correct=0;q.wrong=0;q.last=null;q.starred=false;q.times=[]}
+  if(P&&P.bank&&P.bank.id===id){P.answered=new Set();P.skipped=new Set();P.unsure=new Set();P.retried=new Set();P.results=new Map()}
+  save();renderBanks();fillBankSelects();renderReviewBoxes();renderWrongBook();
+  toast('「'+b.name+'」进度已清零');
+}
+window.resetBankProg=resetBankProg;
+
 function delBank(id){if(!confirm('确定删除该题库？'))return;snapshot();DB.banks=DB.banks.filter(b=>b.id!==id);save();renderBanks();fillBankSelects()}
 window.delBank=delBank;
 
