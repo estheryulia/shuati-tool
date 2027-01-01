@@ -58,6 +58,7 @@
   .m-sum{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 3px}
   .m-sum .lim{font-size:.7em}
   sup{font-size:.72em;vertical-align:super;line-height:0}
+  math.mml{font-size:1.12em;vertical-align:middle}
   .fill-inp{display:inline-block;width:120px;min-width:60px;padding:6px 10px;margin:0 2px;
     border:1px solid var(--line);border-bottom:2px solid var(--accent);border-radius:6px;
     font-size:15px;font-family:inherit;color:var(--fg);background:var(--card)}
@@ -1265,18 +1266,44 @@ function postLines(lines){
 }
 // 把题干里的数学式子渲染成卷子样式（分数线、根号横线、上下标、求和上下限）
 const SUP_MAP={'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','ⁿ':'n','ⁱ':'i','⁺':'+'};
+const SUP_CHARS='⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿⁱ⁺';
+const MML_OK=('MathMLElement' in window);
+function exprToMml(expr){
+  const chars=[...expr];let out='',i=0;
+  const tok=c=>/[A-Za-zπ]/.test(c)?'<mi>'+c+'</mi>':/[0-9]/.test(c)?'<mn>'+c+'</mn>':'<mo>'+esc(c)+'</mo>';
+  while(i<chars.length){
+    const c=chars[i];
+    if(SUP_CHARS.includes(c)){
+      let s='';while(i<chars.length&&SUP_CHARS.includes(chars[i])){s+=SUP_MAP[chars[i]]||chars[i];i++}
+      const m=out.match(/^(.*?)((?:<m[ions]>[^<]*<\/m[ions]>))$/s);
+      out=m?m[1]+'<msup>'+m[2]+'<mn>'+s+'</mn></msup>':out+'<mn>'+s+'</mn>';
+      continue;
+    }
+    out+=tok(c);i++;
+  }
+  return '<mrow>'+out+'</mrow>';
+}
+function radHtml(deg,inner){
+  if(MML_OK){
+    const body=exprToMml(inner);
+    return '<math class="mml">'+(deg?'<mroot>'+body+'<mn>'+deg+'</mn></mroot>':'<msqrt>'+body+'</msqrt>')+'</math>';
+  }
+  return '<span class="m-rad"><i>'+(deg?'∛':'√')+'</i><span class="bar">'+esc(inner)+'</span></span>';
+}
 function mathHtml(text){
   // 只美化自然语言题干里的公式，C 代码部分保持原样，避免把 a/b 之类渲染成分数
   const cm=text.match(/(#include\b|#define\b|\b\w+\s+\w+\s*\([^)]*\)\s*\{)/);
   const cut=cm?cm.index:text.length;
   const tail=esc(text.slice(cut));
   let t=esc(text.slice(0,cut));
+  // 先处理根号（原生 MathML，保留绝对值竖线），再处理其他上标/分数
+  t=t.replace(/√\|([^|]*)\|/g,(m,inner)=>radHtml('','|'+inner+'|'));
+  t=t.replace(/∛\(([^()]*)\)/g,(m,inner)=>radHtml('3',inner));
+  t=t.replace(/√\(([^()]*)\)/g,(m,inner)=>radHtml('',inner));
   t=t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻ⁿⁱ⁺]+/g,m=>'<sup>'+[...m].map(c=>SUP_MAP[c]||c).join('')+'</sup>');
   t=t.replace(/\^\(([^()]*)\)/g,'<sup>$1</sup>');
   t=t.replace(/\^([A-Za-z0-9])/g,'<sup>$1</sup>');
   t=t.replace(/∑\(([^)]*)~([^)]*)\)/g,(m,lo,hi)=>'<span class="m-sum"><span class="lim">'+hi+'</span>∑<span class="lim">'+lo+'</span></span>');
-  t=t.replace(/√\|([^|]*)\|/g,'<span class="m-rad"><i>√</i><span class="bar">$1</span></span>');
-  t=t.replace(/([√∛])\(([^()]*)\)/g,'<span class="m-rad"><i>$1</i><span class="bar">$2</span></span>');
   const atom='(?:<sup>[^<]*</sup>|\\([^/()]*\\)|\\[[^/\\[\\]]*\\]|[0-9A-Za-zπ!·×−+])';
   const tok=atom+'+';
   t=t.replace(new RegExp('('+tok+')/('+tok+')','g'),(m,n,d)=>'<span class="mfrac"><span class="num">'+n+'</span><span class="den">'+d+'</span></span>');
@@ -1944,6 +1971,7 @@ function exportWrong(){
     +'.m-rad i{font-style:normal;font-size:1.12em;line-height:1;transform:scaleX(.85);transform-origin:left top}'
     +'.m-rad .bar{border-top:1px solid currentColor;padding:3px 3px 0 2px;margin-left:-1px;line-height:1.1;display:inline-flex;align-items:center}'
     +'.m-sum{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:1;margin:0 3px}.m-sum .lim{font-size:.7em}'
+    +'math.mml{font-size:1.12em;vertical-align:middle}'
     +'sup{font-size:.72em;vertical-align:super;line-height:0}'
     +'@media print{.btn{display:none}}</style></head><body>';
   h+='<button class="btn" onclick="window.print()">打印 / 另存为 PDF</button>';
