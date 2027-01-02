@@ -1652,7 +1652,19 @@ function bindKeys(q){
     }
     if(e.key==='Enter'){
       e.preventDefault();
-      if(area.dataset.locked)nextQuestion();else submitAnswer();
+      if(area.dataset.locked){nextQuestion();return}
+      // 多空填空：还有未填的空时，回车跳到下一个未填的空；全部填满才提交
+      if(isFillType(q)){
+        const inputs=$$('#practiceArea .fill-inp');
+        const firstUnfilled=inputs.findIndex(inp=>!inp.value.trim());
+        if(firstUnfilled>=0){
+          const cur=inputs.indexOf(e.target);
+          let target=cur>=0?inputs.slice(cur+1).find(inp=>!inp.value.trim()):null;
+          if(!target)target=inputs[firstUnfilled];
+          if(target&&target!==e.target){target.focus();return}
+        }
+      }
+      submitAnswer();
       return;
     }
     if(e.key===' '){e.preventDefault();if(area.dataset.locked){nextQuestion();}return;}
