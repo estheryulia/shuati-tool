@@ -496,7 +496,7 @@ async function load(){
 
 function saveProgress(){
   if(!P)return;
-  const data={bankId:P.bank.id,idx:P.idx,skipped:[...P.skipped],unsure:[...P.unsure],answered:[...P.answered],start:P.start,timestamp:Date.now()};
+  const data={bankId:P.bank.id,idx:P.idx,curId:P.qs[P.idx]&&P.qs[P.idx].id,skipped:[...P.skipped],unsure:[...P.unsure],answered:[...P.answered],start:P.start,timestamp:Date.now()};
   localStorage.setItem(PROGRESS_KEY,JSON.stringify(data));
 }
 function clearProgress(){localStorage.removeItem(PROGRESS_KEY)}
@@ -505,9 +505,14 @@ function restoreProgress(){
     const raw=localStorage.getItem(PROGRESS_KEY);if(!raw)return false;
     const d=JSON.parse(raw);const bank=DB.banks.find(b=>b.id===d.bankId);
     if(!bank||Date.now()-d.timestamp>864e5*3)return false; // discard after 3 days
-    const qs=bank.questions.filter(q=>d.skipped.includes(q.id)||!q.last);
+    let qs=bank.questions.filter(q=>d.skipped.includes(q.id)||!q.last);
     if(!qs.length)return false;
-    P={bank,qs,idx:Math.min(d.idx,qs.length-1),sel:[],answered:new Set(d.answered||[]),skipped:new Set(d.skipped||[]),unsure:new Set(d.unsure||[]),retried:new Set(),results:new Map(),orig:qs.slice(),start:d.start||Date.now(),qStart:Date.now()};
+    // 未做优先：与导航颜色(q.last)保持同一判据，没做过的排前
+    const fresh=qs.filter(q=>!q.last),done=qs.filter(q=>!!q.last);
+    qs=fresh.concat(done);
+    let idx=d.curId?qs.findIndex(q=>q.id===d.curId):-1;
+    if(idx<0)idx=Math.min(d.idx,qs.length-1);
+    P={bank,qs,idx:idx,sel:[],answered:new Set(d.answered||[]),skipped:new Set(d.skipped||[]),unsure:new Set(d.unsure||[]),retried:new Set(),results:new Map(),orig:qs.slice(),start:d.start||Date.now(),qStart:Date.now()};
     // restore last marks on questions that were already answered
     return true;
   }catch(e){return false}
@@ -1364,9 +1369,9 @@ function buildQueue(bank){
   if(mode==='judge')qs=qs.filter(q=>q.type==='judge');
   if(mode==='star')qs=qs.filter(q=>q.starred);
   if(mode==='weak'){qs.sort((a,b)=>(a.box-b.box)||((a.wrong-a.correct)-(b.wrong-b.correct)));return capQueue(qs)}
-  // 未做优先：没做过的题（correct+wrong===0）排前面，做过的排后面
-  const fresh=qs.filter(q=>num(q.correct)+num(q.wrong)===0);
-  const done=qs.filter(q=>num(q.correct)+num(q.wrong)>0);
+  // 未做优先：与导航颜色统一用 q.last 判据（没做过=无 last），避免进度迁移后判据失配
+  const fresh=qs.filter(q=>!q.last);
+  const done=qs.filter(q=>!!q.last);
   if(mode==='shuffle'){
     const sh=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
     qs=sh(fresh).concat(sh(done));
